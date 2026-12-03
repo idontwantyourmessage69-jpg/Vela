@@ -1,4 +1,4 @@
-# XcodeGen spec. The .xcodeproj is generated from this on the build server,
+﻿# XcodeGen spec. The .xcodeproj is generated from this on the build server,
 # so it never needs editing by hand (and isn't committed).
 name: Vela
 options:
@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.0"
+    MARKETING_VERSION: "0.3.1"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_LANGUAGE: en
 targets:

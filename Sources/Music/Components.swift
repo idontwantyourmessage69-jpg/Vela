@@ -7,10 +7,12 @@ import SwiftUI
 struct ArtworkView: View {
     @EnvironmentObject private var library: MusicLibrary
     @AppStorage("artMode") private var artMode: ArtMode = .visualizer
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
     let track: Track?
     /// Overrides the seed (albums and playlists use their own so they don't look like their first song).
     var seed: UInt64? = nil
-    var style: VisualizerStyle = .ring
+    /// nil = follow the visualizer shape chosen in the display menu.
+    var style: VisualizerStyle? = nil
     /// nil = fill the available width.
     var size: CGFloat? = nil
     var corner: CGFloat = 8
@@ -26,7 +28,7 @@ struct ArtworkView: View {
                 } else {
                     GeneratedArt(
                         seed: seed ?? track.map { ArtSeed.of($0.id) } ?? 0,
-                        style: style,
+                        style: style ?? visualizerStyle,
                         detailed: (size ?? 200) > 120
                     )
                 }
@@ -43,6 +45,8 @@ struct ArtworkView: View {
 struct TrackRow: View {
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var library: MusicLibrary
+    @AppStorage("artMode") private var artMode: ArtMode = .visualizer
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
     let track: Track
     /// Shows a track number instead of artwork (album view).
     var number: Int? = nil
@@ -51,12 +55,20 @@ struct TrackRow: View {
         // Queue copies can be stale; show the library's latest name / like state.
         let track = library.track(self.track.id) ?? self.track
         let isCurrent = player.current?.id == track.id
+        // The playing song's picture comes alive, so it's easy to spot in a list.
+        let live = isCurrent && artMode == .visualizer
         HStack(spacing: 12) {
             if let number {
-                Text("\(number)")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26)
+                if live {
+                    liveThumbnail(for: track, size: 26, corner: 5)
+                } else {
+                    Text("\(number)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26)
+                }
+            } else if live {
+                liveThumbnail(for: track, size: 46, corner: 6)
             } else {
                 ArtworkView(track: track, size: 46, corner: 6)
             }
@@ -88,6 +100,17 @@ struct TrackRow: View {
                 .foregroundStyle(.secondary)
         }
         .contentShape(Rectangle())
+    }
+
+    private func liveThumbnail(for track: Track, size: CGFloat, corner: CGFloat) -> some View {
+        LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id), detailed: false)
+            .background(Color.black)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(Color.listenAccent.opacity(0.6), lineWidth: 1)
+            )
     }
 }
 
@@ -210,7 +233,7 @@ struct MiniPlayerBar: View {
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var ui: MusicUIState
     @AppStorage("artMode") private var artMode: ArtMode = .visualizer
-    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .ring
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
 
     var body: some View {
         if let track = player.current {

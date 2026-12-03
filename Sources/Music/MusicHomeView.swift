@@ -88,7 +88,7 @@ struct MusicTab<Content: View>: View {
 /// Artwork style (3D visualizer vs cover art) and visualizer shape.
 struct DisplayMenu: View {
     @AppStorage("artMode") private var artMode: ArtMode = .visualizer
-    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .ring
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
 
     var body: some View {
         Menu {

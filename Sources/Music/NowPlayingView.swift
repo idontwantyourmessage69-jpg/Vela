@@ -6,7 +6,7 @@ struct NowPlayingView: View {
     @EnvironmentObject private var library: MusicLibrary
     @Environment(\.dismiss) private var dismiss
     @AppStorage("artMode") private var artMode: ArtMode = .visualizer
-    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .ring
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
     @State private var showQueue = false
     @State private var addTarget: TrackSelection?
     @State private var editTarget: TrackSelection?

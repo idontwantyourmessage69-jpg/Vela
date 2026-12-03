@@ -1,4 +1,4 @@
-﻿# XcodeGen spec. The .xcodeproj is generated from this on the build server,
+# XcodeGen spec. The .xcodeproj is generated from this on the build server,
 # so it never needs editing by hand (and isn't committed).
 name: Vela
 options:

@@ -1,0 +1,291 @@
+import SwiftUI
+import UIKit
+
+/// Owns the audio files and playlists.
+///
+/// Files live in the app's Documents folder (visible in the Files app as
+/// "On My iPhone › Vela"), so music can be added either through the in-app
+/// importer or by dropping files there. The index (tags, playlists) is kept in
+/// Application Support, out of the user's sight.
+final class MusicLibrary: ObservableObject {
+    @Published private(set) var tracks: [Track] = []
+    @Published private(set) var playlists: [Playlist] = []
+    @Published private(set) var isScanning = false
+
+    static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac", "alac"]
+
+    let documents: URL
+    let musicFolder: URL
+    private let artworkFolder: URL
+    private let indexFile: URL
+    private let artworkCache = NSCache<NSString, UIImage>()
+    private var rescanRequested = false
+
+    init() {
+        let fm = FileManager.default
+        documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        musicFolder = documents.appendingPathComponent("Music", isDirectory: true)
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Vela", isDirectory: true)
+        artworkFolder = support.appendingPathComponent("Artwork", isDirectory: true)
+        indexFile = support.appendingPathComponent("library.json")
+        for dir in [musicFolder, artworkFolder] {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        load()
+    }
+
+    // MARK: - Lookups
+
+    func fileURL(for track: Track) -> URL {
+        documents.appendingPathComponent(track.fileName)
+    }
+
+    func artwork(for track: Track) -> UIImage? {
+        guard track.hasArtwork else { return nil }
+        let key = track.id.uuidString as NSString
+        if let cached = artworkCache.object(forKey: key) { return cached }
+        guard let image = UIImage(contentsOfFile: artworkURL(track.id).path) else { return nil }
+        artworkCache.setObject(image, forKey: key)
+        return image
+    }
+
+    var albums: [Album] {
+        let named = tracks.filter { $0.album != "Unknown Album" }
+        let groups = Dictionary(grouping: named) { $0.album.lowercased() + "\u{1F}" + $0.artist.lowercased() }
+        return groups.map { key, items in
+            let sorted = items.sorted {
+                ($0.trackNumber ?? Int.max, $0.title) < ($1.trackNumber ?? Int.max, $1.title)
+            }
+            return Album(id: key, name: sorted[0].album, artist: sorted[0].artist, tracks: sorted)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func playlist(_ id: UUID) -> Playlist? {
+        playlists.first { $0.id == id }
+    }
+
+    func tracks(in playlist: Playlist) -> [Track] {
+        let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return playlist.trackIDs.compactMap { byID[$0] }
+    }
+
+    // MARK: - Scanning and importing
+
+    /// Syncs the index with what's on disk: adds new files, drops missing ones.
+    @MainActor
+    func refresh() async {
+        if isScanning {
+            rescanRequested = true
+            return
+        }
+        isScanning = true
+        repeat {
+            rescanRequested = false
+            await scanOnce()
+        } while rescanRequested
+        isScanning = false
+    }
+
+    @MainActor
+    private func scanOnce() async {
+        let found = scanAudioFiles()
+        let foundSet = Set(found)
+
+        let missing = tracks.filter { !foundSet.contains($0.fileName) }
+        if !missing.isEmpty { removeEntries(Set(missing.map(\.id))) }
+
+        let known = Set(tracks.map(\.fileName))
+        for relativePath in found where !known.contains(relativePath) {
+            let track = await makeTrack(relativePath: relativePath)
+            tracks.append(track)
+        }
+        save()
+    }
+
+    /// Copies picked files into Documents/Music, then rescans.
+    @MainActor
+    @discardableResult
+    func importFiles(_ urls: [URL]) async -> Int {
+        let fm = FileManager.default
+        let base = documents.resolvingSymlinksInPath().path
+        var added = 0
+
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+            let path = url.resolvingSymlinksInPath().path
+            if path.hasPrefix(base + "/") {
+                // Already ours. Files shared via "Open in" land in Documents/Inbox: tidy them into Music.
+                if path.contains("/Inbox/") {
+                    if (try? fm.moveItem(at: url, to: uniqueDestination(for: url.lastPathComponent))) != nil { added += 1 }
+                }
+                continue
+            }
+            if (try? fm.copyItem(at: url, to: uniqueDestination(for: url.lastPathComponent))) != nil { added += 1 }
+        }
+
+        await refresh()
+        return added
+    }
+
+    @MainActor
+    private func makeTrack(relativePath: String) async -> Track {
+        let url = documents.appendingPathComponent(relativePath)
+        let meta = await MetadataReader.read(url)
+        let id = UUID()
+
+        var hasArtwork = false
+        if let art = meta.artwork, let jpeg = MetadataReader.thumbnail(from: art) {
+            hasArtwork = (try? jpeg.write(to: artworkURL(id), options: .atomic)) != nil
+        }
+
+        let guess = Self.guessFromFileName(url.deletingPathExtension().lastPathComponent)
+        return Track(
+            id: id,
+            fileName: relativePath,
+            title: meta.title.nonEmpty ?? guess.title,
+            artist: meta.artist.nonEmpty ?? guess.artist ?? "Unknown Artist",
+            album: meta.album.nonEmpty ?? "Unknown Album",
+            trackNumber: meta.trackNumber,
+            duration: meta.duration,
+            hasArtwork: hasArtwork,
+            dateAdded: Date()
+        )
+    }
+
+    /// "Artist - Title.mp3" is the common untagged naming, so use it when tags are missing.
+    static func guessFromFileName(_ name: String) -> (artist: String?, title: String) {
+        let parts = name.components(separatedBy: " - ")
+        guard parts.count >= 2 else { return (nil, name) }
+        let artist = parts[0].trimmingCharacters(in: .whitespaces)
+        let title = parts.dropFirst().joined(separator: " - ").trimmingCharacters(in: .whitespaces)
+        return (artist.isEmpty ? nil : artist, title.isEmpty ? name : title)
+    }
+
+    private func scanAudioFiles() -> [String] {
+        let base = documents.resolvingSymlinksInPath().path
+        guard let enumerator = FileManager.default.enumerator(
+            at: documents,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+
+        var result: [String] = []
+        while let url = enumerator.nextObject() as? URL {
+            guard Self.audioExtensions.contains(url.pathExtension.lowercased()) else { continue }
+            let path = url.resolvingSymlinksInPath().path
+            guard path.hasPrefix(base + "/") else { continue }
+            result.append(String(path.dropFirst(base.count + 1)))
+        }
+        return result.sorted()
+    }
+
+    private func uniqueDestination(for name: String) -> URL {
+        let fm = FileManager.default
+        let stem = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var destination = musicFolder.appendingPathComponent(name)
+        var n = 2
+        while fm.fileExists(atPath: destination.path) {
+            destination = musicFolder.appendingPathComponent("\(stem) \(n)" + (ext.isEmpty ? "" : ".\(ext)"))
+            n += 1
+        }
+        return destination
+    }
+
+    // MARK: - Deleting
+
+    /// Deletes the audio files themselves, not just the index entries.
+    func delete(_ ids: Set<UUID>) {
+        for track in tracks where ids.contains(track.id) {
+            try? FileManager.default.removeItem(at: fileURL(for: track))
+        }
+        removeEntries(ids)
+        save()
+    }
+
+    private func removeEntries(_ ids: Set<UUID>) {
+        for id in ids {
+            try? FileManager.default.removeItem(at: artworkURL(id))
+            artworkCache.removeObject(forKey: id.uuidString as NSString)
+        }
+        tracks.removeAll { ids.contains($0.id) }
+        for i in playlists.indices {
+            playlists[i].trackIDs.removeAll { ids.contains($0) }
+        }
+    }
+
+    // MARK: - Playlists
+
+    @discardableResult
+    func createPlaylist(named name: String, with trackIDs: [UUID] = []) -> Playlist {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let playlist = Playlist(id: UUID(), name: clean.isEmpty ? "New Playlist" : clean, trackIDs: trackIDs, created: Date())
+        playlists.append(playlist)
+        save()
+        return playlist
+    }
+
+    func renamePlaylist(_ id: UUID, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].name = clean
+        save()
+    }
+
+    func deletePlaylist(_ id: UUID) {
+        playlists.removeAll { $0.id == id }
+        save()
+    }
+
+    func deletePlaylists(at offsets: IndexSet) {
+        playlists.remove(atOffsets: offsets)
+        save()
+    }
+
+    func add(_ trackIDs: [UUID], to playlistID: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        playlists[i].trackIDs.append(contentsOf: trackIDs)
+        save()
+    }
+
+    func removeFromPlaylist(_ playlistID: UUID, at offsets: IndexSet) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        playlists[i].trackIDs.remove(atOffsets: offsets)
+        save()
+    }
+
+    func movePlaylistItems(_ playlistID: UUID, from source: IndexSet, to destination: Int) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        playlists[i].trackIDs.move(fromOffsets: source, toOffset: destination)
+        save()
+    }
+
+    // MARK: - Persistence
+
+    private struct Index: Codable {
+        var tracks: [Track]
+        var playlists: [Playlist]
+    }
+
+    private func artworkURL(_ id: UUID) -> URL {
+        artworkFolder.appendingPathComponent("\(id.uuidString).jpg")
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: indexFile),
+              let index = try? JSONDecoder().decode(Index.self, from: data) else { return }
+        tracks = index.tracks
+        playlists = index.playlists
+    }
+
+    private func save() {
+        let index = Index(tracks: tracks, playlists: playlists)
+        if let data = try? JSONEncoder().encode(index) {
+            try? data.write(to: indexFile, options: .atomic)
+        }
+    }
+}

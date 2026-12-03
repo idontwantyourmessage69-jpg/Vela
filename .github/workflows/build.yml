@@ -14,14 +14,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen and xcbeautify
+        run: brew install xcodegen xcbeautify
 
       - name: Generate Xcode project
         run: xcodegen generate
 
       - name: Build (unsigned)
+        # xcbeautify turns compiler errors into GitHub annotations (readable without logging in).
         run: |
+          set -o pipefail
           xcodebuild \
             -project Vela.xcodeproj \
             -scheme Vela \
@@ -33,8 +35,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            -quiet \
-            build
+            build 2>&1 | xcbeautify --renderer github-actions
 
       - name: Package IPA
         run: |

@@ -8,7 +8,7 @@ struct VideoHomeView: View {
         NavigationStack {
             PlaceholderBody(
                 symbol: "play.rectangle.fill",
-                tint: Color(red: 0.95, green: 0.25, blue: 0.30),
+                tint: .watchAccent,
                 message: "The ad-free video browser goes here."
             )
             .navigationTitle("Watch")

@@ -2,9 +2,21 @@ import SwiftUI
 
 @main
 struct VelaApp: App {
+    // Live for the whole app run, so music keeps its queue while you flip between modes.
+    @StateObject private var library: MusicLibrary
+    @StateObject private var player: PlayerController
+
+    init() {
+        let library = MusicLibrary()
+        _library = StateObject(wrappedValue: library)
+        _player = StateObject(wrappedValue: PlayerController(library: library))
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
+                .environmentObject(library)
+                .environmentObject(player)
                 .preferredColorScheme(.dark)
         }
     }
@@ -17,6 +29,7 @@ enum AppMode: String {
 }
 
 struct RootView: View {
+    @EnvironmentObject private var library: MusicLibrary
     @State private var mode: AppMode?
 
     var body: some View {
@@ -33,6 +46,13 @@ struct RootView: View {
             case .music?:
                 MusicHomeView(onExit: backToLauncher)
                     .transition(.move(edge: .trailing))
+            }
+        }
+        .onOpenURL { url in
+            // An audio file shared to Vela ("Open in…" / Share sheet): add it and show Listen.
+            Task {
+                await library.importFiles([url])
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = .music }
             }
         }
     }

@@ -43,6 +43,7 @@ final class PlayerController: ObservableObject {
     private var unshuffled: [Track] = []
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
+    private var itemStatusObservation: NSKeyValueObservation?
     private var notificationTokens: [NSObjectProtocol] = []
 
     init(library: MusicLibrary) {
@@ -236,18 +237,43 @@ final class PlayerController: ObservableObject {
         status = nil
 
         if let videoID = track.remoteVideoID {
-            // Streamed song: look up a fresh audio URL first (they expire), then play.
+            // Already fetched and converted: play the cached file.
+            if let cached = StreamCache.cached(videoID) {
+                start(AVPlayerItem(url: cached), autoplay: autoplay, tap: true, cachedVideoID: videoID)
+                return
+            }
+            // Otherwise look up a fresh stream (URLs expire), fetch/convert if needed, then play.
             player.replaceCurrentItem(with: nil)
             status = "Loading from YouTube…"
             updateNowPlaying()
             Task {
                 do {
                     let info = try await YouTubeAudio.resolve(videoID)
-                    await MainActor.run {
-                        guard self.loadToken == token else { return }   // user moved on meanwhile
-                        self.status = nil
-                        let item = AVPlayerItem(asset: YouTubeAudio.asset(for: info))
-                        self.start(item, autoplay: autoplay, tap: !info.isHLS)
+                    switch info.source {
+                    case .download(let url, let length):
+                        let raw = try await YouTubeAudio.downloadAudio(url, length: length, userAgent: info.userAgent) { fraction in
+                            DispatchQueue.main.async {
+                                guard self.loadToken == token else { return }
+                                self.status = "Loading from YouTube… \(Int(fraction * 100))%"
+                            }
+                        }
+                        // YouTube's audio is fragmented MP4, which iOS won't play; rebuild it as a plain .m4a.
+                        let playable = DashRemuxer.isFragmented(raw) ? try DashRemuxer.convert(raw) : raw
+                        let file = try StreamCache.store(playable, for: videoID)
+                        await MainActor.run {
+                            guard self.loadToken == token else { return }   // user moved on meanwhile
+                            self.status = nil
+                            self.start(AVPlayerItem(url: file), autoplay: autoplay, tap: true, cachedVideoID: videoID)
+                        }
+                    case .progressive(let url), .hls(let url):
+                        let isHLS: Bool
+                        if case .hls = info.source { isHLS = true } else { isHLS = false }
+                        await MainActor.run {
+                            guard self.loadToken == token else { return }
+                            self.status = nil
+                            let asset = YouTubeAudio.streamingAsset(url, userAgent: info.userAgent)
+                            self.start(AVPlayerItem(asset: asset), autoplay: autoplay, tap: !isHLS)
+                        }
                     }
                 } catch {
                     await MainActor.run {
@@ -262,7 +288,18 @@ final class PlayerController: ObservableObject {
         start(AVPlayerItem(url: library.fileURL(for: track)), autoplay: autoplay, tap: true)
     }
 
-    private func start(_ item: AVPlayerItem, autoplay: Bool, tap: Bool) {
+    /// `cachedVideoID`: set when playing a cached stream file, so a broken file is thrown away.
+    private func start(_ item: AVPlayerItem, autoplay: Bool, tap: Bool, cachedVideoID: String? = nil) {
+        // Report playback failures instead of sitting silently.
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            let message = item.error?.localizedDescription ?? "unknown error"
+            DispatchQueue.main.async {
+                guard let self, self.player.currentItem === item else { return }
+                if let cachedVideoID { StreamCache.remove(cachedVideoID) }
+                self.status = "Couldn't play: \(message)"
+            }
+        }
         player.replaceCurrentItem(with: item)
         if tap { attachSpectrumTap(to: item) }
         if autoplay {

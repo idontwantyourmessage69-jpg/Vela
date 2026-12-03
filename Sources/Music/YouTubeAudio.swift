@@ -13,20 +13,30 @@ enum YouTubeAudio {
         let title: String
         let author: String
         let duration: Double
-        let streamURL: URL
-        /// HLS streams play fine but can't feed the visualizer.
-        let isHLS: Bool
+        let source: Source
         let userAgent: String
+    }
+
+    /// How a stream can be played.
+    enum Source {
+        /// DASH audio that must be downloaded (in ranges) and converted before iOS will play it.
+        case download(URL, length: Int?)
+        /// A regular MP4 iOS can stream directly.
+        case progressive(URL)
+        /// HLS: streams directly, but can't feed the visualizer.
+        case hls(URL)
     }
 
     enum Failure: LocalizedError {
         case unplayable(String)
         case noStream
+        case downloadFailed(Int)
 
         var errorDescription: String? {
             switch self {
             case .unplayable(let reason): return reason
-            case .noStream: return "YouTube didn't offer an audio stream for this video."
+            case .noStream: return "YouTube didn't offer a stream this app can play."
+            case .downloadFailed(let code): return "Download refused by YouTube (HTTP \(code))."
             }
         }
     }
@@ -37,31 +47,35 @@ enum YouTubeAudio {
         let version: String
         let userAgent: String
         let extra: [String: Any]
+        /// Whether this client's audio URLs can be fully downloaded (iOS-client URLs stop after 64 KB).
+        let fullDownloads: Bool
     }
 
     private static let clients: [Client] = [
         Client(
             name: "ANDROID_VR", id: "28", version: "1.62.27",
             userAgent: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            extra: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32]
+            extra: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32],
+            fullDownloads: true
         ),
         Client(
             name: "IOS", id: "5", version: "20.10.4",
             userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]
+            extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"],
+            fullDownloads: false
         ),
     ]
 
     static func resolve(_ videoID: String) async throws -> Info {
-        var lastError: Error = Failure.noStream
+        var firstError: Error?
         for client in clients {
             do {
                 return try await resolve(videoID, using: client)
             } catch {
-                lastError = error
+                if firstError == nil { firstError = error }
             }
         }
-        throw lastError
+        throw firstError ?? Failure.noStream
     }
 
     private static func resolve(_ videoID: String, using client: Client) async throws -> Info {
@@ -96,28 +110,65 @@ enum YouTubeAudio {
         let title = details["title"] as? String ?? "YouTube video"
         let author = details["author"] as? String ?? "YouTube"
         let duration = Double(details["lengthSeconds"] as? String ?? "") ?? 0
-
         let streaming = json["streamingData"] as? [String: Any] ?? [:]
-        let formats = streaming["adaptiveFormats"] as? [[String: Any]] ?? []
-        // Prefer AAC audio (plays natively and feeds the visualizer), highest bitrate first.
-        let audio = formats
-            .filter { ($0["mimeType"] as? String ?? "").hasPrefix("audio/mp4") && $0["url"] is String }
-            .sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
 
-        if let best = audio.first, let text = best["url"] as? String, let url = URL(string: text) {
-            return Info(videoID: videoID, title: title, author: author, duration: duration,
-                        streamURL: url, isHLS: false, userAgent: client.userAgent)
+        func info(_ source: Source) -> Info {
+            Info(videoID: videoID, title: title, author: author, duration: duration, source: source, userAgent: client.userAgent)
         }
+
+        // 1. AAC audio-only (smallest, best quality). Needs a client whose URLs allow full downloads.
+        if client.fullDownloads {
+            let audio = (streaming["adaptiveFormats"] as? [[String: Any]] ?? [])
+                .filter { ($0["mimeType"] as? String ?? "").hasPrefix("audio/mp4") && $0["url"] is String }
+                .sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
+            if let best = audio.first, let text = best["url"] as? String, let url = URL(string: text) {
+                return info(.download(url, length: Int(best["contentLength"] as? String ?? "")))
+            }
+        }
+        // 2. Classic progressive MP4 (itag 18): iOS streams it directly; the audio track is what plays.
+        let progressive = (streaming["formats"] as? [[String: Any]] ?? [])
+            .first { ($0["itag"] as? Int) == 18 && $0["url"] is String }
+        if let text = progressive?["url"] as? String, let url = URL(string: text) {
+            return info(.progressive(url))
+        }
+        // 3. HLS.
         if let text = streaming["hlsManifestUrl"] as? String, let url = URL(string: text) {
-            return Info(videoID: videoID, title: title, author: author, duration: duration,
-                        streamURL: url, isHLS: true, userAgent: client.userAgent)
+            return info(.hls(url))
         }
         throw Failure.noStream
     }
 
-    /// An asset for the stream, sending the same app identity the URL was issued to.
-    static func asset(for info: Info) -> AVURLAsset {
-        AVURLAsset(url: info.streamURL, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": info.userAgent]])
+    /// An asset for a directly-streamed URL, sending the same app identity the URL was issued to.
+    static func streamingAsset(_ url: URL, userAgent: String) -> AVURLAsset {
+        AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": userAgent]])
+    }
+
+    /// Downloads DASH audio in 1 MB ranges (YouTube throttles or refuses large single requests).
+    static func downloadAudio(_ url: URL, length: Int?, userAgent: String,
+                              progress: @escaping (Double) -> Void) async throws -> Data {
+        let chunk = 1_048_576
+        var data = Data()
+        var total = length
+        var from = 0
+        while total == nil || from < total! {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 20
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("bytes=\(from)-\(from + chunk - 1)", forHTTPHeaderField: "Range")
+            let (part, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 206 || code == 200 else { throw Failure.downloadFailed(code) }
+            if total == nil,
+               let range = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range"),
+               let slash = range.lastIndex(of: "/") {
+                total = Int(range[range.index(after: slash)...])
+            }
+            data.append(part)
+            from += part.count
+            if let total { progress(min(1, Double(from) / Double(max(total, 1)))) }
+            if code == 200 || part.isEmpty { break }
+        }
+        return data
     }
 
     // MARK: - Tidying video titles into song titles

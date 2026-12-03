@@ -18,9 +18,13 @@ final class PlayerController: ObservableObject {
     /// Set while the user drags the scrubber, so the time observer doesn't fight them.
     var isScrubbing = false
 
+    /// Live frequency bands for the visualizer.
+    let spectrum = AudioSpectrum()
+
     var current: Track? {
         guard let i = index, queue.indices.contains(i) else { return nil }
-        return queue[i]
+        // Prefer the library's copy so renames and likes show up immediately.
+        return library.track(queue[i].id) ?? queue[i]
     }
 
     var upNext: [Track] {
@@ -134,10 +138,11 @@ final class PlayerController: ObservableObject {
     }
 
     func toggleShuffle() {
-        guard let i = index, let cur = current else {
+        guard let i = index, queue.indices.contains(i) else {
             shuffleOn.toggle()
             return
         }
+        let cur = queue[i]
         if shuffleOn {
             queue = unshuffled
             index = unshuffled.firstIndex(where: { $0.id == cur.id }) ?? 0
@@ -218,7 +223,9 @@ final class PlayerController: ObservableObject {
         guard queue.indices.contains(i) else { return }
         index = i
         let track = queue[i]
-        player.replaceCurrentItem(with: AVPlayerItem(url: library.fileURL(for: track)))
+        let item = AVPlayerItem(url: library.fileURL(for: track))
+        player.replaceCurrentItem(with: item)
+        attachSpectrumTap(to: item)
         currentTime = 0
         duration = track.duration
         if autoplay {
@@ -226,6 +233,16 @@ final class PlayerController: ObservableObject {
             player.play()
         }
         updateNowPlaying()
+    }
+
+    /// Feeds the item's audio to the visualizer. If it fails, the visualizer just idles.
+    private func attachSpectrumTap(to item: AVPlayerItem) {
+        let spectrum = self.spectrum
+        Task {
+            guard let audioTrack = try? await item.asset.loadTracks(withMediaType: .audio).first,
+                  let mix = spectrum.makeAudioMix(for: audioTrack) else { return }
+            await MainActor.run { item.audioMix = mix }
+        }
     }
 
     private func advance(automatic: Bool) {

@@ -8,7 +8,9 @@ import UIKit
 /// importer or by dropping files there. The index (tags, playlists) is kept in
 /// Application Support, out of the user's sight.
 final class MusicLibrary: ObservableObject {
-    @Published private(set) var tracks: [Track] = []
+    @Published private(set) var tracks: [Track] = [] {
+        didSet { byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
     @Published private(set) var playlists: [Playlist] = []
     @Published private(set) var isScanning = false
 
@@ -20,6 +22,7 @@ final class MusicLibrary: ObservableObject {
     private let indexFile: URL
     private let artworkCache = NSCache<NSString, UIImage>()
     private var rescanRequested = false
+    private var byID: [UUID: Track] = [:]
 
     init() {
         let fm = FileManager.default
@@ -67,8 +70,39 @@ final class MusicLibrary: ObservableObject {
     }
 
     func tracks(in playlist: Playlist) -> [Track] {
-        let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return playlist.trackIDs.compactMap { byID[$0] }
+        playlist.trackIDs.compactMap { byID[$0] }
+    }
+
+    /// The library's current copy of a track (picks up edits and likes made after it was queued).
+    func track(_ id: UUID) -> Track? {
+        byID[id]
+    }
+
+    var likedTracks: [Track] {
+        tracks.filter(\.isLiked).sorted { ($0.likedAt ?? .distantPast) > ($1.likedAt ?? .distantPast) }
+    }
+
+    // MARK: - Editing and likes
+
+    func update(_ ids: Set<UUID>, with edits: TrackEdits) {
+        for i in tracks.indices where ids.contains(tracks[i].id) {
+            if let title = edits.title.nonEmpty { tracks[i].title = title }
+            if let artist = edits.artist.nonEmpty { tracks[i].artist = artist }
+            if let album = edits.album.nonEmpty { tracks[i].album = album }
+            if edits.setTrackNumber { tracks[i].trackNumber = edits.trackNumber }
+        }
+        save()
+    }
+
+    /// Likes all of them, or unlikes all of them if every one is already liked.
+    func toggleLike(_ ids: [UUID]) {
+        let targets = Set(ids)
+        let allLiked = tracks.filter { targets.contains($0.id) }.allSatisfy(\.isLiked)
+        let now = Date()
+        for i in tracks.indices where targets.contains(tracks[i].id) {
+            tracks[i].likedAt = allLiked ? nil : (tracks[i].likedAt ?? now)
+        }
+        save()
     }
 
     // MARK: - Scanning and importing
@@ -255,6 +289,13 @@ final class MusicLibrary: ObservableObject {
     func removeFromPlaylist(_ playlistID: UUID, at offsets: IndexSet) {
         guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
         playlists[i].trackIDs.remove(atOffsets: offsets)
+        save()
+    }
+
+    func moveToEdge(_ playlistID: UUID, offsets: IndexSet, top: Bool) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        let count = playlists[i].trackIDs.count
+        playlists[i].trackIDs.move(fromOffsets: offsets, toOffset: top ? 0 : count)
         save()
     }
 

@@ -1,0 +1,280 @@
+import SwiftUI
+
+enum VisualizerStyle: String, CaseIterable, Identifiable {
+    case ring
+    case sphere
+
+    var id: String { rawValue }
+    var label: String { self == .ring ? "Ring" : "Sphere" }
+}
+
+/// How songs, albums and playlists are pictured.
+enum ArtMode: String, CaseIterable, Identifiable {
+    case visualizer
+    case cover
+
+    var id: String { rawValue }
+    var label: String { self == .visualizer ? "3D Visualizer" : "Cover Art" }
+}
+
+/// Each song gets its own colour family, picked from a set that sits well on black.
+struct VisualizerPalette {
+    let hue: Double
+
+    private static let hues: [Double] = [0.99, 0.76, 0.55, 0.07, 0.90, 0.47, 0.67, 0.13]
+
+    init(seed: UInt64) {
+        hue = Self.hues[Int(seed % UInt64(Self.hues.count))]
+    }
+
+    /// `t` 0...1 runs across the spectrum (bass to treble) and shifts the hue slightly.
+    func color(_ t: Double, brightness: Double, opacity: Double = 1) -> Color {
+        var h = hue + t * 0.14
+        h -= floor(h)
+        return Color(hue: h, saturation: 0.82 - t * 0.3, brightness: min(1, brightness), opacity: max(0, min(1, opacity)))
+    }
+}
+
+/// Draws one frame of the 3D visualizer. Used live (Now Playing, mini player) and frozen (generated art).
+enum VisualizerRenderer {
+    static func draw(
+        _ context: GraphicsContext,
+        size: CGSize,
+        levels: [Float],
+        time: Double,
+        style: VisualizerStyle,
+        palette: VisualizerPalette,
+        detailed: Bool
+    ) {
+        guard !levels.isEmpty, size.width > 0, size.height > 0 else { return }
+        switch style {
+        case .ring: drawRing(context, size: size, levels: levels, time: time, palette: palette, detailed: detailed)
+        case .sphere: drawSphere(context, size: size, levels: levels, time: time, palette: palette, detailed: detailed)
+        }
+    }
+
+    // MARK: Ring: a circle of bars standing on a tilted floor, slowly turning.
+
+    private struct Bar {
+        var base: CGPoint
+        var top: CGPoint
+        var depth: Double
+        var scale: Double
+        var level: Double
+        var t: Double
+    }
+
+    private static func drawRing(_ context: GraphicsContext, size: CGSize, levels: [Float], time: Double, palette: VisualizerPalette, detailed: Bool) {
+        let bandCount = levels.count
+        let barCount = bandCount * 2
+        let radius = Double(min(size.width, size.height)) * 0.31
+        let center = CGPoint(x: size.width / 2, y: size.height * 0.58)
+        let tilt = 0.42
+        let distance = radius * 3.2
+        let spin = time * 0.22
+        let bass = average(levels, upTo: max(1, bandCount / 8))
+
+        func project(x: Double, y: Double, z: Double) -> (point: CGPoint, depth: Double, scale: Double) {
+            let y2 = y * cos(tilt) + z * sin(tilt)
+            let z2 = z * cos(tilt) - y * sin(tilt)
+            let s = distance / (distance + z2)
+            return (CGPoint(x: center.x + x * s, y: center.y - y2 * s), z2, s)
+        }
+
+        var bars: [Bar] = []
+        bars.reserveCapacity(barCount)
+        for k in 0..<barCount {
+            // Mirror the spectrum so the ring is symmetric.
+            let band = k < bandCount ? k : barCount - 1 - k
+            let level = Double(levels[band])
+            let theta = Double(k) / Double(barCount) * 2 * .pi + spin
+            let x = radius * cos(theta)
+            let z = radius * sin(theta)
+            let height = radius * (0.04 + level * 0.95)
+            let base = project(x: x, y: 0, z: z)
+            let top = project(x: x, y: height, z: z)
+            bars.append(Bar(base: base.point, top: top.point, depth: base.depth, scale: base.scale,
+                            level: level, t: Double(band) / Double(max(1, bandCount - 1))))
+        }
+        bars.sort { $0.depth > $1.depth }
+
+        // Floor orbit.
+        var orbit = Path()
+        for step in 0...96 {
+            let theta = Double(step) / 96 * 2 * .pi
+            let p = project(x: radius * cos(theta), y: 0, z: radius * sin(theta)).point
+            if step == 0 { orbit.move(to: p) } else { orbit.addLine(to: p) }
+        }
+        context.stroke(orbit, with: .color(palette.color(0.3, brightness: 1, opacity: 0.18)), lineWidth: detailed ? 1 : 0.6)
+
+        var glow = context
+        glow.blendMode = .plusLighter
+        let width = max(1.2, radius * (detailed ? 0.05 : 0.085))
+
+        func drawBar(_ bar: Bar) {
+            let nearness = max(0, min(1, (bar.scale - 0.72) / 0.5))
+            let color = palette.color(bar.t, brightness: 0.55 + 0.45 * bar.level, opacity: 0.35 + 0.65 * nearness)
+            var line = Path()
+            line.move(to: bar.base)
+            line.addLine(to: bar.top)
+            if detailed {
+                glow.stroke(line, with: .color(color.opacity(0.28)), style: StrokeStyle(lineWidth: width * bar.scale * 2.8, lineCap: .round))
+                var reflection = Path()
+                reflection.move(to: bar.base)
+                reflection.addLine(to: CGPoint(x: bar.base.x, y: bar.base.y + (bar.base.y - bar.top.y) * 0.3))
+                glow.stroke(reflection, with: .color(color.opacity(0.12)), style: StrokeStyle(lineWidth: width * bar.scale, lineCap: .round))
+            }
+            glow.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: width * bar.scale, lineCap: .round))
+        }
+
+        // Far half, then the glowing core, then the near half in front of it.
+        for bar in bars where bar.depth > 0 { drawBar(bar) }
+        drawCore(glow, center: CGPoint(x: center.x, y: center.y - radius * 0.32), radius: radius * (0.42 + bass * 0.3), bass: bass, palette: palette)
+        for bar in bars where bar.depth <= 0 { drawBar(bar) }
+    }
+
+    // MARK: Sphere: points on a globe pushed outward by the music, bass at the equator.
+
+    private struct Dot {
+        var point: CGPoint
+        var depth: Double
+        var scale: Double
+        var level: Double
+        var t: Double
+    }
+
+    private static func drawSphere(_ context: GraphicsContext, size: CGSize, levels: [Float], time: Double, palette: VisualizerPalette, detailed: Bool) {
+        let bandCount = levels.count
+        let count = detailed ? 320 : 110
+        let radius = Double(min(size.width, size.height)) * 0.30
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let distance = radius * 3.5
+        let spin = time * 0.3
+        let tilt = 0.35 + 0.12 * sin(time * 0.2)
+        let golden = Double.pi * (3 - sqrt(5))
+        let bass = average(levels, upTo: max(1, bandCount / 8))
+
+        var dots: [Dot] = []
+        dots.reserveCapacity(count)
+        for i in 0..<count {
+            let yUnit = 1 - (Double(i) + 0.5) / Double(count) * 2
+            let ring = sqrt(max(0, 1 - yUnit * yUnit))
+            let phi = golden * Double(i)
+            let x = cos(phi) * ring
+            let z = sin(phi) * ring
+            let band = min(bandCount - 1, Int(abs(yUnit) * Double(bandCount - 1)))
+            let level = Double(levels[band])
+            let r = radius * (0.72 + level * 0.5)
+
+            let xr = x * cos(spin) + z * sin(spin)
+            let zr = -x * sin(spin) + z * cos(spin)
+            let yr = yUnit * cos(tilt) - zr * sin(tilt)
+            let zt = yUnit * sin(tilt) + zr * cos(tilt)
+
+            let s = distance / (distance + zt * r)
+            dots.append(Dot(point: CGPoint(x: center.x + xr * r * s, y: center.y - yr * r * s),
+                            depth: zt, scale: s, level: level, t: Double(band) / Double(max(1, bandCount - 1))))
+        }
+        dots.sort { $0.depth > $1.depth }
+
+        var glow = context
+        glow.blendMode = .plusLighter
+        drawCore(glow, center: center, radius: radius * (0.55 + bass * 0.35), bass: bass, palette: palette)
+
+        let dotBase = radius * (detailed ? 0.022 : 0.04)
+        for dot in dots {
+            let front = (1 - dot.depth) / 2
+            let size = dotBase * dot.scale * (0.7 + dot.level * 1.6)
+            let rect = CGRect(x: dot.point.x - size, y: dot.point.y - size, width: size * 2, height: size * 2)
+            glow.fill(Path(ellipseIn: rect), with: .color(palette.color(dot.t, brightness: 0.5 + 0.5 * dot.level, opacity: 0.25 + 0.75 * front)))
+        }
+    }
+
+    // MARK: Shared
+
+    private static func drawCore(_ context: GraphicsContext, center: CGPoint, radius: Double, bass: Double, palette: VisualizerPalette) {
+        let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        let gradient = Gradient(colors: [
+            palette.color(0, brightness: 1, opacity: 0.35 + bass * 0.4),
+            palette.color(0.4, brightness: 0.7, opacity: 0.08),
+            palette.color(0.6, brightness: 0.5, opacity: 0),
+        ])
+        context.fill(Path(ellipseIn: rect), with: .radialGradient(gradient, center: center, startRadius: 0, endRadius: radius))
+    }
+
+    private static func average(_ levels: [Float], upTo n: Int) -> Double {
+        let slice = levels.prefix(n)
+        return slice.isEmpty ? 0 : Double(slice.reduce(0, +)) / Double(slice.count)
+    }
+
+    /// A believable frozen spectrum for generated art: falls off toward the treble, with some character.
+    static func staticLevels(seed: UInt64, count: Int) -> [Float] {
+        var random = SeededRandom(seed: seed)
+        let falloff = 1.5 + random.next() * 2.5
+        let wobble = 2 + random.next() * 6
+        let phase = random.next() * 2 * .pi
+        return (0..<count).map { i in
+            let x = Double(i) / Double(max(1, count - 1))
+            let shape = exp(-x * falloff) * (0.55 + 0.45 * random.next())
+            let ripple = 0.18 * sin(x * wobble * .pi + phase)
+            return Float(max(0.08, min(1, 0.2 + shape * 0.75 + ripple)))
+        }
+    }
+}
+
+/// Smooths raw bands frame to frame: quick rise, slow fall, gentle breathing when silent.
+final class LevelSmoother {
+    private var values: [Float] = []
+
+    func update(raw: [Float]?, time: Double, count: Int) -> [Float] {
+        if values.count != count { values = Array(repeating: 0, count: count) }
+        for i in 0..<count {
+            let idle = Float(0.07 + 0.05 * sin(time * 1.3 + Double(i) * 0.45))
+            let incoming: Float = (raw != nil && i < raw!.count) ? raw![i] : 0
+            let target = max(incoming, idle)
+            let speed: Float = target > values[i] ? 0.55 : 0.12
+            values[i] += (target - values[i]) * speed
+        }
+        return values
+    }
+}
+
+/// The animated visualizer, driven by what's actually playing.
+struct LiveVisualizer: View {
+    @EnvironmentObject private var player: PlayerController
+    let style: VisualizerStyle
+    let seed: UInt64
+    var detailed = true
+    @State private var smoother = LevelSmoother()
+
+    var body: some View {
+        let palette = VisualizerPalette(seed: seed)
+        TimelineView(.animation) { timeline in
+            Canvas { context, size in
+                let time = timeline.date.timeIntervalSinceReferenceDate
+                let raw = player.isPlaying ? player.spectrum.snapshot() : nil
+                let levels = smoother.update(raw: raw, time: time, count: AudioSpectrum.bandCount)
+                VisualizerRenderer.draw(context, size: size, levels: levels, time: time,
+                                        style: style, palette: palette, detailed: detailed)
+            }
+        }
+    }
+}
+
+/// A still frame of the visualizer, used as the picture for a song, album or playlist.
+struct GeneratedArt: View {
+    let seed: UInt64
+    var style: VisualizerStyle = .ring
+    var detailed = false
+
+    var body: some View {
+        let palette = VisualizerPalette(seed: seed)
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+            let levels = VisualizerRenderer.staticLevels(seed: seed, count: detailed ? 48 : 24)
+            let time = Double(seed % 1000) / 37
+            VisualizerRenderer.draw(context, size: size, levels: levels, time: time,
+                                    style: style, palette: palette, detailed: detailed)
+        }
+    }
+}

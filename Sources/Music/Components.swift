@@ -1,10 +1,16 @@
 import AVKit
 import SwiftUI
 
-/// Square cover art, or a placeholder when the file has none.
+/// The square picture for a song, album or playlist.
+/// In 3D Visualizer mode (the default) it's a generated still of the visualizer, unique per item;
+/// in Cover Art mode it's the embedded cover, falling back to the generated art.
 struct ArtworkView: View {
     @EnvironmentObject private var library: MusicLibrary
+    @AppStorage("artMode") private var artMode: ArtMode = .visualizer
     let track: Track?
+    /// Overrides the seed (albums and playlists use their own so they don't look like their first song).
+    var seed: UInt64? = nil
+    var style: VisualizerStyle = .ring
     /// nil = fill the available width.
     var size: CGFloat? = nil
     var corner: CGFloat = 8
@@ -13,34 +19,37 @@ struct ArtworkView: View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let track, let image = library.artwork(for: track) {
+                if artMode == .cover, let track, let image = library.artwork(for: track) {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
                 } else {
-                    ZStack {
-                        LinearGradient(
-                            colors: [Color(white: 0.24), Color(white: 0.12)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing
-                        )
-                        Image(systemName: "music.note")
-                            .font(.system(size: (size ?? 160) * 0.38, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.35))
-                    }
+                    GeneratedArt(
+                        seed: seed ?? track.map { ArtSeed.of($0.id) } ?? 0,
+                        style: style,
+                        detailed: (size ?? 200) > 120
+                    )
                 }
             }
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
+            )
     }
 }
 
 struct TrackRow: View {
     @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var library: MusicLibrary
     let track: Track
     /// Shows a track number instead of artwork (album view).
     var number: Int? = nil
 
     var body: some View {
+        // Queue copies can be stale; show the library's latest name / like state.
+        let track = library.track(self.track.id) ?? self.track
         let isCurrent = player.current?.id == track.id
         HStack(spacing: 12) {
             if let number {
@@ -69,6 +78,11 @@ struct TrackRow: View {
                     .font(.caption)
                     .foregroundStyle(Color.listenAccent)
             }
+            if track.isLiked {
+                Image(systemName: "heart.fill")
+                    .font(.caption2)
+                    .foregroundStyle(Color.watchAccent)
+            }
             Text(TimeFormat.clock(track.duration))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -78,50 +92,68 @@ struct TrackRow: View {
 }
 
 /// A list of tracks: tap plays the list from that song; long-press and swipe give the usual actions.
-/// Put it inside a `List`.
+/// Put it inside a `List`. Row ids are their offsets, which is what multi-select hands back.
 struct TrackRows: View {
     @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var library: MusicLibrary
     @EnvironmentObject private var ui: MusicUIState
     let tracks: [Track]
     var numbered = false
     /// When set (playlists), rows can be removed / reordered instead of offering "Add to Playlist" on swipe.
     var onRemove: ((IndexSet) -> Void)? = nil
     var onMove: ((IndexSet, Int) -> Void)? = nil
+    /// Multi-select mode: plain rows the List can check off, no tap-to-play or swipes.
+    var selecting = false
 
     var body: some View {
         ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
-            Button {
-                player.play(tracks, startAt: i)
-            } label: {
+            if selecting {
                 TrackRow(track: track, number: numbered ? (track.trackNumber ?? i + 1) : nil)
-            }
-            .buttonStyle(.plain)
-            .contextMenu { menu(for: track, at: i) }
-            .swipeActions(edge: .leading) {
-                Button { player.playNext([track]) } label: {
-                    Label("Play Next", systemImage: "text.insert")
-                }
-                .tint(.listenAccent)
-            }
-            .swipeActions(edge: .trailing) {
-                if let onRemove {
-                    Button(role: .destructive) { onRemove(IndexSet(integer: i)) } label: {
-                        Label("Remove", systemImage: "minus.circle")
-                    }
-                } else {
-                    Button { ui.addToPlaylist = TrackSelection(tracks: [track]) } label: {
-                        Label("Playlist", systemImage: "text.badge.plus")
-                    }
-                    .tint(.indigo)
-                }
+            } else {
+                row(track, at: i)
             }
         }
-        .onDelete(perform: onRemove)
+        .onDelete(perform: selecting ? nil : onRemove)
         .onMove(perform: onMove)
+    }
+
+    private func row(_ track: Track, at i: Int) -> some View {
+        Button {
+            player.play(tracks, startAt: i)
+        } label: {
+            TrackRow(track: track, number: numbered ? (track.trackNumber ?? i + 1) : nil)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { menu(for: track, at: i) }
+        .swipeActions(edge: .leading) {
+            Button { player.playNext([track]) } label: {
+                Label("Play Next", systemImage: "text.insert")
+            }
+            .tint(.listenAccent)
+            Button { library.toggleLike([track.id]) } label: {
+                Label(track.isLiked ? "Unlike" : "Like", systemImage: track.isLiked ? "heart.slash" : "heart.fill")
+            }
+            .tint(.watchAccent)
+        }
+        .swipeActions(edge: .trailing) {
+            if let onRemove {
+                Button(role: .destructive) { onRemove(IndexSet(integer: i)) } label: {
+                    Label("Remove", systemImage: "minus.circle")
+                }
+            } else {
+                Button { ui.addToPlaylist = TrackSelection(tracks: [track]) } label: {
+                    Label("Playlist", systemImage: "text.badge.plus")
+                }
+                .tint(.indigo)
+            }
+        }
     }
 
     @ViewBuilder
     private func menu(for track: Track, at i: Int) -> some View {
+        Button { library.toggleLike([track.id]) } label: {
+            Label(track.isLiked ? "Unlike" : "Like", systemImage: track.isLiked ? "heart.slash" : "heart")
+        }
         Button { player.playNext([track]) } label: {
             Label("Play Next", systemImage: "text.insert")
         }
@@ -130,6 +162,9 @@ struct TrackRows: View {
         }
         Button { ui.addToPlaylist = TrackSelection(tracks: [track]) } label: {
             Label("Add to Playlist…", systemImage: "music.note.list")
+        }
+        Button { ui.editTracks = TrackSelection(tracks: [track]) } label: {
+            Label("Edit Info…", systemImage: "pencil")
         }
         if let onRemove {
             Button(role: .destructive) { onRemove(IndexSet(integer: i)) } label: {
@@ -174,11 +209,20 @@ struct PlayShuffleHeader: View {
 struct MiniPlayerBar: View {
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var ui: MusicUIState
+    @AppStorage("artMode") private var artMode: ArtMode = .visualizer
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .ring
 
     var body: some View {
         if let track = player.current {
             HStack(spacing: 12) {
-                ArtworkView(track: track, size: 42, corner: 6)
+                if artMode == .visualizer {
+                    LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id), detailed: false)
+                        .background(Color.black)
+                        .frame(width: 42, height: 42)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else {
+                    ArtworkView(track: track, size: 42, corner: 6)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(track.title)
                         .font(.subheadline.weight(.semibold))
@@ -236,7 +280,7 @@ struct PlaylistRow: View {
     var body: some View {
         let tracks = library.tracks(in: playlist)
         HStack(spacing: 12) {
-            ArtworkView(track: tracks.first(where: \.hasArtwork) ?? tracks.first, size: 54, corner: 8)
+            ArtworkView(track: tracks.first(where: \.hasArtwork) ?? tracks.first, seed: ArtSeed.of(playlist.id), style: .sphere, size: 54, corner: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(playlist.name)
                     .font(.body.weight(.semibold))

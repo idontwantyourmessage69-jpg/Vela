@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 final class MusicUIState: ObservableObject {
     @Published var showNowPlaying = false
     @Published var addToPlaylist: TrackSelection?
+    @Published var editTracks: TrackSelection?
     @Published var confirmDelete: TrackSelection?
 }
 
@@ -35,7 +36,10 @@ struct MusicHomeView: View {
             NowPlayingView()
         }
         .sheet(item: $ui.addToPlaylist) { selection in
-            AddToPlaylistSheet(tracks: selection.tracks)
+            AddToPlaylistSheet(selection: selection)
+        }
+        .sheet(item: $ui.editTracks) { selection in
+            EditTracksSheet(tracks: selection.tracks)
         }
         .confirmationDialog(
             deleteTitle,
@@ -49,7 +53,7 @@ struct MusicHomeView: View {
                 library.delete(ids)
             }
         } message: { _ in
-            Text("The audio file is removed from this iPhone. This can't be undone.")
+            Text("The audio files are removed from this iPhone. This can't be undone.")
         }
         .environmentObject(ui)
     }
@@ -60,7 +64,7 @@ struct MusicHomeView: View {
     }
 }
 
-/// One tab: its own navigation stack, the mode switcher, and the mini player.
+/// One tab: its own navigation stack, the mode switcher, the display menu, and the mini player.
 struct MusicTab<Content: View>: View {
     let title: String
     let onExit: () -> Void
@@ -71,12 +75,211 @@ struct MusicTab<Content: View>: View {
             content
                 .navigationTitle(title)
                 .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
+                    ToolbarItemGroup(placement: .navigationBarLeading) {
                         SwitchModeButton(action: onExit)
+                        DisplayMenu()
                     }
                 }
         }
         .safeAreaInset(edge: .bottom) { MiniPlayerBar() }
+    }
+}
+
+/// Artwork style (3D visualizer vs cover art) and visualizer shape.
+struct DisplayMenu: View {
+    @AppStorage("artMode") private var artMode: ArtMode = .visualizer
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .ring
+
+    var body: some View {
+        Menu {
+            Section("Artwork") {
+                Picker("Artwork", selection: $artMode) {
+                    ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
+                }
+            }
+            Section("Visualizer Shape") {
+                Picker("Visualizer Shape", selection: $visualizerStyle) {
+                    ForEach(VisualizerStyle.allCases) { Text($0.label).tag($0) }
+                }
+            }
+        } label: {
+            Image(systemName: "cube.transparent")
+        }
+    }
+}
+
+// MARK: - Shared song list with multi-select
+
+/// A song list with a "Select" mode: check off several songs, then act on them together
+/// (add or move to a playlist, like, edit info, queue, reorder, remove, delete).
+struct TrackListScreen<Header: View>: View {
+    @EnvironmentObject private var library: MusicLibrary
+    @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var ui: MusicUIState
+    let tracks: [Track]
+    var numbered = false
+    /// Set for playlists: enables remove, reorder and "Move to…".
+    var playlistID: UUID? = nil
+    var footer: String? = nil
+    @State private var selecting = false
+    @State private var selection = Set<Int>()
+    @ViewBuilder let header: Header
+
+    var body: some View {
+        List(selection: $selection) {
+            if !selecting { header }
+            TrackRows(
+                tracks: tracks,
+                numbered: numbered,
+                onRemove: removeAction,
+                onMove: selecting ? moveAction : nil,
+                selecting: selecting
+            )
+            if let footer, !selecting {
+                Text(footer)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .environment(\.editMode, .constant(selecting ? .active : .inactive))
+        .safeAreaInset(edge: .bottom) {
+            if selecting { selectionBar }
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(selecting ? "Done" : "Select") {
+                    withAnimation {
+                        selecting.toggle()
+                        selection.removeAll()
+                    }
+                }
+                .fontWeight(selecting ? .semibold : .regular)
+                .disabled(tracks.isEmpty && !selecting)
+            }
+        }
+        .onChange(of: tracks.map(\.id)) { _ in
+            selection.removeAll()
+        }
+    }
+
+    private var removeAction: ((IndexSet) -> Void)? {
+        guard let playlistID else { return nil }
+        let library = self.library
+        return { library.removeFromPlaylist(playlistID, at: $0) }
+    }
+
+    private var moveAction: ((IndexSet, Int) -> Void)? {
+        guard let playlistID else { return nil }
+        let library = self.library
+        return { library.movePlaylistItems(playlistID, from: $0, to: $1) }
+    }
+
+    private var selectedTracks: [Track] {
+        selection.sorted().compactMap { tracks.indices.contains($0) ? tracks[$0] : nil }
+    }
+
+    private func finish() {
+        withAnimation {
+            selecting = false
+            selection.removeAll()
+        }
+    }
+
+    private var selectionBar: some View {
+        let chosen = selectedTracks
+        let offsets = IndexSet(selection)
+        let allLiked = !chosen.isEmpty && chosen.allSatisfy(\.isLiked)
+
+        return VStack(spacing: 10) {
+            HStack {
+                Text(chosen.isEmpty ? "Tap songs to select" : "\(chosen.count) selected")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button(selection.count == tracks.count ? "Select None" : "Select All") {
+                    if selection.count == tracks.count {
+                        selection.removeAll()
+                    } else {
+                        selection = Set(tracks.indices)
+                    }
+                }
+                .font(.subheadline)
+            }
+
+            HStack(spacing: 0) {
+                barButton(playlistID == nil ? "Playlist" : "Move", symbol: playlistID == nil ? "text.badge.plus" : "arrow.right.doc.on.clipboard") {
+                    if let playlistID {
+                        ui.addToPlaylist = TrackSelection(tracks: chosen, sourcePlaylistID: playlistID, sourceOffsets: offsets)
+                    } else {
+                        ui.addToPlaylist = TrackSelection(tracks: chosen)
+                    }
+                    finish()
+                }
+                barButton(allLiked ? "Unlike" : "Like", symbol: allLiked ? "heart.slash" : "heart") {
+                    library.toggleLike(chosen.map(\.id))
+                    finish()
+                }
+                barButton("Edit", symbol: "pencil") {
+                    ui.editTracks = TrackSelection(tracks: chosen)
+                    finish()
+                }
+                Menu {
+                    Button { player.play(chosen, startAt: 0, shuffled: false); finish() } label: {
+                        Label("Play", systemImage: "play")
+                    }
+                    Button { player.playNext(chosen); finish() } label: {
+                        Label("Play Next", systemImage: "text.insert")
+                    }
+                    Button { player.addToQueue(chosen); finish() } label: {
+                        Label("Add to Queue", systemImage: "text.append")
+                    }
+                    if let playlistID {
+                        Divider()
+                        Button { library.moveToEdge(playlistID, offsets: offsets, top: true); finish() } label: {
+                            Label("Move to Top", systemImage: "arrow.up.to.line")
+                        }
+                        Button { library.moveToEdge(playlistID, offsets: offsets, top: false); finish() } label: {
+                            Label("Move to Bottom", systemImage: "arrow.down.to.line")
+                        }
+                        Button { ui.addToPlaylist = TrackSelection(tracks: chosen); finish() } label: {
+                            Label("Copy to Playlist…", systemImage: "plus.square.on.square")
+                        }
+                        Button(role: .destructive) { library.removeFromPlaylist(playlistID, at: offsets); finish() } label: {
+                            Label("Remove from Playlist", systemImage: "minus.circle")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive) { ui.confirmDelete = TrackSelection(tracks: chosen); finish() } label: {
+                        Label("Delete from Phone", systemImage: "trash")
+                    }
+                } label: {
+                    barLabel("More", symbol: "ellipsis.circle")
+                }
+            }
+            .disabled(chosen.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 8)
+        .padding(.bottom, 4)
+    }
+
+    private func barButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { barLabel(title, symbol: symbol) }
+            .buttonStyle(.plain)
+    }
+
+    private func barLabel(_ title: String, symbol: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: symbol).font(.title3)
+            Text(title).font(.caption2)
+        }
+        .foregroundStyle(Color.listenAccent)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
     }
 }
 
@@ -101,16 +304,9 @@ struct SongsView: View {
                 EmptyLibraryView(isScanning: library.isScanning) { importing = true }
             } else {
                 let tracks = shown
-                List {
+                TrackListScreen(tracks: tracks, footer: "\(library.tracks.count) songs") {
                     if search.isEmpty { PlayShuffleHeader(tracks: tracks) }
-                    TrackRows(tracks: tracks)
-                    Text("\(library.tracks.count) songs")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .listRowSeparator(.hidden)
                 }
-                .listStyle(.plain)
                 .searchable(text: $search, prompt: "Songs, artists, albums")
                 .refreshable { await library.refresh() }
             }
@@ -197,7 +393,7 @@ struct AlbumsView: View {
         let albums = library.albums
         ScrollView {
             if albums.isEmpty {
-                Text("Albums appear here once your songs have album tags.")
+                Text("Albums appear here once your songs have album names. Long-press a song and choose Edit Info to set one.")
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                     .padding(.top, 120)
@@ -209,7 +405,7 @@ struct AlbumsView: View {
                         AlbumDetailView(albumID: album.id)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            ArtworkView(track: album.cover, corner: 10)
+                            ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), corner: 10)
                             Text(album.name)
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
@@ -233,9 +429,9 @@ struct AlbumDetailView: View {
 
     var body: some View {
         if let album = library.albums.first(where: { $0.id == albumID }) {
-            List {
+            TrackListScreen(tracks: album.tracks, numbered: true) {
                 VStack(spacing: 8) {
-                    ArtworkView(track: album.cover, size: 220, corner: 14)
+                    ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), size: 220, corner: 14)
                         .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
                     Text(album.name)
                         .font(.title2.bold())
@@ -249,9 +445,7 @@ struct AlbumDetailView: View {
                 .listRowSeparator(.hidden)
 
                 PlayShuffleHeader(tracks: album.tracks)
-                TrackRows(tracks: album.tracks, numbered: true)
             }
-            .listStyle(.plain)
             .navigationBarTitleDisplayMode(.inline)
         } else {
             Text("This album is no longer in your library.")
@@ -277,6 +471,29 @@ struct PlaylistsView: View {
                     .font(.headline)
                     .foregroundStyle(Color.listenAccent)
             }
+
+            NavigationLink {
+                LikedSongsView()
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "heart.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white)
+                        .frame(width: 54, height: 54)
+                        .background(
+                            LinearGradient(colors: [.watchAccent, .listenAccent], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Liked Songs")
+                            .font(.body.weight(.semibold))
+                        Text("\(library.likedTracks.count) song\(library.likedTracks.count == 1 ? "" : "s")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             ForEach(library.playlists) { playlist in
                 NavigationLink {
                     PlaylistDetailView(playlistID: playlist.id)
@@ -295,6 +512,38 @@ struct PlaylistsView: View {
     }
 }
 
+struct LikedSongsView: View {
+    @EnvironmentObject private var library: MusicLibrary
+
+    var body: some View {
+        let tracks = library.likedTracks
+        TrackListScreen(tracks: tracks) {
+            VStack(spacing: 6) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 44))
+                    .foregroundStyle(Color.watchAccent)
+                Text("\(tracks.count) liked song\(tracks.count == 1 ? "" : "s")")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if tracks.isEmpty {
+                    Text("Tap the heart in Now Playing, or swipe right on a song.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .listRowSeparator(.hidden)
+
+            PlayShuffleHeader(tracks: tracks)
+        }
+        .navigationTitle("Liked Songs")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct PlaylistDetailView: View {
     @EnvironmentObject private var library: MusicLibrary
     @Environment(\.dismiss) private var dismiss
@@ -306,8 +555,9 @@ struct PlaylistDetailView: View {
     var body: some View {
         if let playlist = library.playlist(playlistID) {
             let tracks = library.tracks(in: playlist)
-            List {
-                VStack(spacing: 4) {
+            TrackListScreen(tracks: tracks, playlistID: playlistID) {
+                VStack(spacing: 8) {
+                    ArtworkView(track: nil, seed: ArtSeed.of(playlist.id), style: .sphere, size: 180, corner: 14)
                     Text(playlist.name)
                         .font(.title2.bold())
                         .multilineTextAlignment(.center)
@@ -316,29 +566,22 @@ struct PlaylistDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
                 .listRowSeparator(.hidden)
 
                 PlayShuffleHeader(tracks: tracks)
 
                 if tracks.isEmpty {
-                    Text("Add songs from the Songs tab: long-press a song, then Add to Playlist.")
+                    Text("Add songs from the Songs tab: long-press a song (or use Select), then Add to Playlist.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .listRowSeparator(.hidden)
                 }
-
-                TrackRows(
-                    tracks: tracks,
-                    onRemove: { library.removeFromPlaylist(playlistID, at: $0) },
-                    onMove: { library.movePlaylistItems(playlistID, from: $0, to: $1) }
-                )
             }
-            .listStyle(.plain)
             .navigationTitle(playlist.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    EditButton()
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button {
                             newName = playlist.name
@@ -374,12 +617,15 @@ struct PlaylistDetailView: View {
     }
 }
 
+/// Add (or move, when the selection came from another playlist) songs into a playlist.
 struct AddToPlaylistSheet: View {
     @EnvironmentObject private var library: MusicLibrary
     @Environment(\.dismiss) private var dismiss
-    let tracks: [Track]
+    let selection: TrackSelection
     @State private var creating = false
     @State private var newName = ""
+
+    private var isMove: Bool { selection.sourcePlaylistID != nil }
 
     var body: some View {
         NavigationStack {
@@ -391,10 +637,9 @@ struct AddToPlaylistSheet: View {
                     Label("New Playlist…", systemImage: "plus.square.fill")
                         .foregroundStyle(Color.listenAccent)
                 }
-                ForEach(library.playlists) { playlist in
+                ForEach(library.playlists.filter { $0.id != selection.sourcePlaylistID }) { playlist in
                     Button {
-                        library.add(tracks.map(\.id), to: playlist.id)
-                        dismiss()
+                        put(into: playlist.id)
                     } label: {
                         PlaylistRow(playlist: playlist)
                     }
@@ -402,7 +647,7 @@ struct AddToPlaylistSheet: View {
                 }
             }
             .listStyle(.plain)
-            .navigationTitle("Add to Playlist")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -413,12 +658,137 @@ struct AddToPlaylistSheet: View {
                 TextField("Name", text: $newName)
                 Button("Cancel", role: .cancel) {}
                 Button("Create") {
-                    library.createPlaylist(named: newName, with: tracks.map(\.id))
-                    dismiss()
+                    let playlist = library.createPlaylist(named: newName)
+                    put(into: playlist.id)
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .tint(.listenAccent)
+    }
+
+    private var title: String {
+        let count = selection.tracks.count
+        let what = count == 1 ? "Song" : "\(count) Songs"
+        return isMove ? "Move \(what) to…" : "Add \(what) to…"
+    }
+
+    private func put(into playlistID: UUID) {
+        library.add(selection.tracks.map(\.id), to: playlistID)
+        if let source = selection.sourcePlaylistID, source != playlistID {
+            library.removeFromPlaylist(source, at: selection.sourceOffsets)
+        }
+        dismiss()
+    }
+}
+
+/// Edit title / artist / album / track number. With several songs, blank fields are left as they were.
+struct EditTracksSheet: View {
+    @EnvironmentObject private var library: MusicLibrary
+    @Environment(\.dismiss) private var dismiss
+    let tracks: [Track]
+    @State private var title: String
+    @State private var artist: String
+    @State private var album: String
+    @State private var number: String
+
+    init(tracks: [Track]) {
+        self.tracks = tracks
+        let single = tracks.count == 1
+        let artists = Set(tracks.map(\.artist))
+        let albums = Set(tracks.map(\.album))
+        _title = State(initialValue: single ? tracks[0].title : "")
+        _artist = State(initialValue: artists.count == 1 ? artists.first! : "")
+        _album = State(initialValue: albums.count == 1 ? albums.first! : "")
+        _number = State(initialValue: single ? (tracks[0].trackNumber.map { String($0) } ?? "") : "")
+    }
+
+    private var single: Bool { tracks.count == 1 }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if single {
+                        field("Title", text: $title, placeholder: "Title")
+                    }
+                    field("Artist", text: $artist, placeholder: Set(tracks.map(\.artist)).count > 1 ? "Mixed" : "Artist")
+                    field("Album", text: $album, placeholder: Set(tracks.map(\.album)).count > 1 ? "Mixed" : "Album")
+                    if single {
+                        LabeledContent("Track #") {
+                            TextField("None", text: $number)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                } footer: {
+                    Text(single
+                         ? "Saved in Vela's library. The audio file itself isn't changed."
+                         : "Fields left blank (\u{201C}Mixed\u{201D}) keep each song's own value.")
+                }
+
+                if !suggestions.isEmpty {
+                    Section("Artists in your library") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(suggestions, id: \.self) { name in
+                                    Button(name) { artist = name }
+                                        .buttonStyle(.bordered)
+                                        .font(.footnote)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if single {
+                    Section("File") {
+                        Text(tracks[0].fileName)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle(single ? "Edit Info" : "Edit \(tracks.count) Songs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .tint(.listenAccent)
+    }
+
+    /// Existing artist names that match what's typed, for quick consistent spelling.
+    private var suggestions: [String] {
+        let typed = artist.trimmingCharacters(in: .whitespaces)
+        let names = Set(library.tracks.map(\.artist)).filter { $0 != "Unknown Artist" && $0 != typed }
+        let matching = typed.isEmpty ? Array(names) : names.filter { $0.localizedCaseInsensitiveContains(typed) }
+        return Array(matching.sorted().prefix(12))
+    }
+
+    private func field(_ label: String, text: Binding<String>, placeholder: String) -> some View {
+        LabeledContent(label) {
+            TextField(placeholder, text: text)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func save() {
+        var edits = TrackEdits()
+        edits.title = single ? title : nil
+        edits.artist = artist
+        edits.album = album
+        if single {
+            edits.setTrackNumber = true
+            edits.trackNumber = Int(number.trimmingCharacters(in: .whitespaces))
+        }
+        library.update(Set(tracks.map(\.id)), with: edits)
+        dismiss()
     }
 }

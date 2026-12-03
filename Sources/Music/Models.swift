@@ -12,6 +12,19 @@ struct Track: Identifiable, Codable, Hashable {
     var duration: Double
     var hasArtwork: Bool
     var dateAdded: Date
+    /// When the song was liked; nil = not liked. Optional so older library files still load.
+    var likedAt: Date?
+
+    var isLiked: Bool { likedAt != nil }
+}
+
+/// Changes from the Edit Info sheet. nil fields are left alone.
+struct TrackEdits {
+    var title: String?
+    var artist: String?
+    var album: String?
+    var setTrackNumber = false
+    var trackNumber: Int?
 }
 
 struct Playlist: Identifiable, Codable, Hashable {
@@ -35,6 +48,40 @@ struct Album: Identifiable, Hashable {
 struct TrackSelection: Identifiable {
     let id = UUID()
     let tracks: [Track]
+    /// Set when "Move to Playlist…" should also take the songs out of their current playlist.
+    var sourcePlaylistID: UUID? = nil
+    var sourceOffsets = IndexSet()
+}
+
+/// Stable numbers derived from IDs, so each song / album / playlist always gets the same generated art.
+enum ArtSeed {
+    static func of(_ id: UUID) -> UInt64 {
+        withUnsafeBytes(of: id.uuid) { fnv($0) }
+    }
+
+    static func of(_ text: String) -> UInt64 {
+        fnv(Array(text.utf8))
+    }
+
+    private static func fnv<S: Sequence>(_ bytes: S) -> UInt64 where S.Element == UInt8 {
+        bytes.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
+    }
+}
+
+/// Small deterministic random generator (SplitMix64).
+struct SeededRandom {
+    private var state: UInt64
+
+    init(seed: UInt64) { state = seed }
+
+    mutating func next() -> Double {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        z ^= z >> 31
+        return Double(z >> 11) / Double(1 << 53)
+    }
 }
 
 extension Color {

@@ -5,8 +5,11 @@ struct NowPlayingView: View {
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var library: MusicLibrary
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("artMode") private var artMode: ArtMode = .visualizer
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .ring
     @State private var showQueue = false
     @State private var addTarget: TrackSelection?
+    @State private var editTarget: TrackSelection?
 
     var body: some View {
         Group {
@@ -24,7 +27,10 @@ struct NowPlayingView: View {
         .presentationDragIndicator(.visible)
         .tint(.listenAccent)
         .sheet(item: $addTarget) { selection in
-            AddToPlaylistSheet(tracks: selection.tracks)
+            AddToPlaylistSheet(selection: selection)
+        }
+        .sheet(item: $editTarget) { selection in
+            EditTracksSheet(tracks: selection.tracks)
         }
     }
 
@@ -35,6 +41,14 @@ struct NowPlayingView: View {
             Group {
                 if showQueue {
                     QueueList()
+                } else if artMode == .visualizer {
+                    // Tap to switch between the ring and the sphere.
+                    LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            visualizerStyle = visualizerStyle == .ring ? .sphere : .ring
+                        }
+                        .padding(.vertical, 8)
                 } else {
                     ArtworkView(track: track, corner: 14)
                         .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
@@ -55,7 +69,17 @@ struct NowPlayingView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                Button {
+                    library.toggleLike([track.id])
+                } label: {
+                    Image(systemName: track.isLiked ? "heart.fill" : "heart")
+                        .font(.title2)
+                        .foregroundStyle(track.isLiked ? Color.watchAccent : Color.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             .padding(.top, 8)
 
@@ -105,6 +129,12 @@ struct NowPlayingView: View {
             Menu {
                 Button { addTarget = TrackSelection(tracks: [track]) } label: {
                     Label("Add to Playlist…", systemImage: "music.note.list")
+                }
+                Button { editTarget = TrackSelection(tracks: [track]) } label: {
+                    Label("Edit Info…", systemImage: "pencil")
+                }
+                Picker("Artwork", selection: $artMode) {
+                    ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
                 }
                 Button(role: .destructive) {
                     player.stop()
@@ -184,11 +214,18 @@ struct NowPlayingView: View {
         .foregroundStyle(.primary)
     }
 
-    /// Blurred cover art behind everything, darkened so text stays readable.
+    /// Visualizer mode: black with a faint glow in the song's colour.
+    /// Cover mode: blurred cover art, darkened so text stays readable.
     private var background: some View {
         Color.black
             .overlay {
-                if let track = player.current, let image = library.artwork(for: track) {
+                if artMode == .visualizer {
+                    let palette = VisualizerPalette(seed: player.current.map { ArtSeed.of($0.id) } ?? 0)
+                    RadialGradient(
+                        colors: [palette.color(0, brightness: 0.6, opacity: 0.35), .black],
+                        center: UnitPoint(x: 0.5, y: 0.35), startRadius: 10, endRadius: 520
+                    )
+                } else if let track = player.current, let image = library.artwork(for: track) {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()

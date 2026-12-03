@@ -127,7 +127,7 @@ final class MusicLibrary: ObservableObject {
         let found = scanAudioFiles()
         let foundSet = Set(found)
 
-        let missing = tracks.filter { !foundSet.contains($0.fileName) }
+        let missing = tracks.filter { !$0.isStream && !foundSet.contains($0.fileName) }
         if !missing.isEmpty { removeEntries(Set(missing.map(\.id))) }
 
         let known = Set(tracks.map(\.fileName))
@@ -190,6 +190,48 @@ final class MusicLibrary: ObservableObject {
         )
     }
 
+    /// Adds a YouTube video as a streamed song (or returns the one already linked).
+    /// Uses the video thumbnail as its cover art.
+    @MainActor
+    func addStream(_ info: YouTubeAudio.Info) async -> Track {
+        if let existing = tracks.first(where: { $0.remoteVideoID == info.videoID }) { return existing }
+
+        let id = UUID()
+        var hasArtwork = false
+        if let thumbURL = URL(string: "https://i.ytimg.com/vi/\(info.videoID)/hqdefault.jpg"),
+           let data = try? await URLSession.shared.data(from: thumbURL).0,
+           let jpeg = MetadataReader.thumbnail(from: Self.squareCrop(data) ?? data) {
+            hasArtwork = (try? jpeg.write(to: artworkURL(id), options: .atomic)) != nil
+        }
+
+        let song = YouTubeAudio.songInfo(title: info.title, channel: info.author)
+        let track = Track(
+            id: id,
+            fileName: "",
+            title: song.title,
+            artist: song.artist,
+            album: "Unknown Album",
+            trackNumber: nil,
+            duration: info.duration,
+            hasArtwork: hasArtwork,
+            dateAdded: Date(),
+            likedAt: nil,
+            remoteVideoID: info.videoID
+        )
+        tracks.append(track)
+        save()
+        return track
+    }
+
+    /// YouTube thumbnails are 4:3 with black bars; crop the middle square for cover art.
+    private static func squareCrop(_ data: Data) -> Data? {
+        guard let image = UIImage(data: data), let cg = image.cgImage else { return nil }
+        let side = min(cg.width, cg.height * 3 / 4)
+        let rect = CGRect(x: (cg.width - side) / 2, y: (cg.height - side) / 2, width: side, height: side)
+        guard let cropped = cg.cropping(to: rect) else { return nil }
+        return UIImage(cgImage: cropped).jpegData(compressionQuality: 0.9)
+    }
+
     /// "Artist - Title.mp3" is the common untagged naming, so use it when tags are missing.
     static func guessFromFileName(_ name: String) -> (artist: String?, title: String) {
         let parts = name.components(separatedBy: " - ")
@@ -234,7 +276,7 @@ final class MusicLibrary: ObservableObject {
 
     /// Deletes the audio files themselves, not just the index entries.
     func delete(_ ids: Set<UUID>) {
-        for track in tracks where ids.contains(track.id) {
+        for track in tracks where ids.contains(track.id) && !track.isStream {
             try? FileManager.default.removeItem(at: fileURL(for: track))
         }
         removeEntries(ids)

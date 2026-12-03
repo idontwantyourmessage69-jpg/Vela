@@ -31,21 +31,27 @@ enum AppMode: String {
 struct RootView: View {
     @EnvironmentObject private var library: MusicLibrary
     @State private var mode: AppMode?
+    /// Page Watch opens on (a YouTube search from Listen); nil = YouTube home.
+    @State private var watchStart: URL?
 
     var body: some View {
         ZStack {
             switch mode {
             case .none:
                 LauncherView { picked in
+                    watchStart = nil
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = picked }
                 }
                 .transition(.opacity)
             case .video?:
-                VideoHomeView(onExit: backToLauncher)
+                VideoHomeView(startURL: watchStart, onExit: backToLauncher, onOpenListen: { switchTo(.music) })
                     .transition(.move(edge: .trailing))
             case .music?:
-                MusicHomeView(onExit: backToLauncher)
-                    .transition(.move(edge: .trailing))
+                MusicHomeView(onExit: backToLauncher, onSearchYouTube: { query in
+                    watchStart = query.isEmpty ? nil : YouTubeAudio.searchURL(query)
+                    switchTo(.video)
+                })
+                .transition(.move(edge: .trailing))
             }
         }
         .onOpenURL { url in
@@ -55,6 +61,10 @@ struct RootView: View {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = .music }
             }
         }
+    }
+
+    private func switchTo(_ target: AppMode) {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = target }
     }
 
     private func backToLauncher() {

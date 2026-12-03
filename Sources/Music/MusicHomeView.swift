@@ -9,11 +9,14 @@ final class MusicUIState: ObservableObject {
     @Published var confirmDelete: TrackSelection?
     /// True while a list is in Select mode; the mini player steps aside so the selection bar isn't covered.
     @Published var isSelecting = false
+    /// Opens Watch on YouTube search results for a query.
+    var searchYouTube: ((String) -> Void)?
 }
 
 /// Listen mode: Songs / Albums / Playlists tabs with a mini player.
 struct MusicHomeView: View {
     let onExit: () -> Void
+    let onSearchYouTube: (String) -> Void
     @EnvironmentObject private var library: MusicLibrary
     @EnvironmentObject private var player: PlayerController
     @Environment(\.scenePhase) private var scenePhase
@@ -29,6 +32,7 @@ struct MusicHomeView: View {
                 .tabItem { Label("Playlists", systemImage: "music.note.list") }
         }
         .tint(.listenAccent)
+        .onAppear { ui.searchYouTube = onSearchYouTube }
         .task { await library.refresh() }
         .onChange(of: scenePhase) { phase in
             // Pick up files dropped in via the Files app while we were in the background.
@@ -300,6 +304,7 @@ struct TrackListScreen<Header: View>: View {
 
 struct SongsView: View {
     @EnvironmentObject private var library: MusicLibrary
+    @EnvironmentObject private var ui: MusicUIState
     @State private var search = ""
     @State private var sort: SongSort = .title
     @State private var importing = false
@@ -314,11 +319,15 @@ struct SongsView: View {
     var body: some View {
         Group {
             if library.tracks.isEmpty {
-                EmptyLibraryView(isScanning: library.isScanning) { importing = true }
+                EmptyLibraryView(isScanning: library.isScanning, onImport: { importing = true }, onFindOnYouTube: { ui.searchYouTube?("") })
             } else {
                 let tracks = shown
                 TrackListScreen(tracks: tracks, footer: "\(library.tracks.count) songs") {
-                    if search.isEmpty { PlayShuffleHeader(tracks: tracks) }
+                    if search.isEmpty {
+                        PlayShuffleHeader(tracks: tracks)
+                    } else {
+                        SearchYouTubeRow(query: search)
+                    }
                 }
                 .searchable(text: $search, prompt: "Songs, artists, albums")
                 .refreshable { await library.refresh() }
@@ -365,9 +374,42 @@ struct SongsView: View {
     }
 }
 
+/// Top row while searching songs: look the query up on YouTube in Watch mode.
+struct SearchYouTubeRow: View {
+    @EnvironmentObject private var ui: MusicUIState
+    let query: String
+
+    var body: some View {
+        Button {
+            ui.searchYouTube?(query.trimmingCharacters(in: .whitespaces))
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.title3)
+                    .foregroundStyle(Color.watchAccent)
+                    .frame(width: 46, height: 46)
+                    .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Search YouTube for \u{201C}\(query)\u{201D}")
+                        .lineLimit(1)
+                    Text("Opens in Watch \u{2014} then tap \u{266B} to send a video here")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+}
+
 struct EmptyLibraryView: View {
     let isScanning: Bool
     let onImport: () -> Void
+    let onFindOnYouTube: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
@@ -387,6 +429,13 @@ struct EmptyLibraryView: View {
             }
             .buttonStyle(.borderedProminent)
             .padding(.top, 6)
+            Button(action: onFindOnYouTube) {
+                Label("Find Music on YouTube", systemImage: "play.rectangle")
+                    .font(.headline)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            }
+            .buttonStyle(.bordered)
             if isScanning {
                 ProgressView().padding(.top, 8)
             }
@@ -755,8 +804,8 @@ struct EditTracksSheet: View {
                 }
 
                 if single {
-                    Section("File") {
-                        Text(tracks[0].fileName)
+                    Section("Source") {
+                        Text(tracks[0].remoteVideoID.map { "Streams from YouTube (video \($0))" } ?? tracks[0].fileName)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

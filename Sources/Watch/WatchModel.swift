@@ -32,6 +32,8 @@ final class WatchModel: NSObject, ObservableObject {
     @Published private(set) var inPiP = false
     /// Short message to flash on screen (e.g. "Start a video first").
     @Published var notice: String?
+    /// The YouTube video open on screen, if any (enables "Send to Listen").
+    @Published private(set) var currentVideoID: String?
 
     /// Called when a video starts playing (used to pause music).
     var onVideoPlay: (() -> Void)?
@@ -43,7 +45,8 @@ final class WatchModel: NSObject, ObservableObject {
     private let configuration: WKWebViewConfiguration
     private var bindings = Set<AnyCancellable>()
 
-    override init() {
+    /// `start`: page to open first (e.g. search results from Listen); YouTube home if nil.
+    init(start: URL? = nil) {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
@@ -70,7 +73,7 @@ final class WatchModel: NSObject, ObservableObject {
                 content.add(list)
                 self.rulesActive = true
             }
-            self.webView.load(URLRequest(url: Self.home))
+            self.webView.load(URLRequest(url: start ?? Self.home))
         }
     }
 
@@ -105,6 +108,10 @@ final class WatchModel: NSObject, ObservableObject {
         }.store(in: &bindings)
         view.publisher(for: \.estimatedProgress).sink { [weak self] value in
             Task { @MainActor in self?.progress = value }
+        }.store(in: &bindings)
+        view.publisher(for: \.url).sink { [weak self] url in
+            let videoID = YouTubeAudio.videoID(from: url)
+            Task { @MainActor in self?.currentVideoID = videoID }
         }.store(in: &bindings)
 
         hasVideo = false
@@ -240,7 +247,7 @@ final class WatchModel: NSObject, ObservableObject {
         inPiP = false
     }
 
-    private func flash(_ text: String) {
+    func flash(_ text: String) {
         notice = text
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)

@@ -14,8 +14,11 @@ struct Track: Identifiable, Codable, Hashable {
     var dateAdded: Date
     /// When the song was liked; nil = not liked. Optional so older library files still load.
     var likedAt: Date?
+    /// Set for songs linked from Watch: they stream from YouTube instead of a file (fileName is empty).
+    var remoteVideoID: String?
 
     var isLiked: Bool { likedAt != nil }
+    var isStream: Bool { remoteVideoID != nil }
 }
 
 /// Changes from the Edit Info sheet. nil fields are left alone.

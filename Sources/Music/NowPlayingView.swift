@@ -64,10 +64,10 @@ struct NowPlayingView: View {
                     Text(track.title)
                         .font(.title2.bold())
                         .lineLimit(1)
-                    Text(track.artist)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(player.status ?? track.artist)
+                        .font(player.status == nil ? .title3 : .subheadline)
+                        .foregroundStyle(player.status == nil ? Color.secondary : Color.watchAccent)
+                        .lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 Button {

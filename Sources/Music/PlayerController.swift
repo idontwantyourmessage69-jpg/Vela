@@ -15,8 +15,13 @@ final class PlayerController: ObservableObject {
     @Published private(set) var shuffleOn = false
     @Published private(set) var repeatMode: RepeatMode = .off
 
+    /// "Loading from YouTube…" or a streaming error, shown in place of the artist.
+    @Published private(set) var status: String?
+
     /// Set while the user drags the scrubber, so the time observer doesn't fight them.
     var isScrubbing = false
+    /// Identifies the latest load, so a slow stream lookup can't start a song the user has skipped past.
+    private var loadToken = UUID()
 
     /// Live frequency bands for the visualizer.
     let spectrum = AudioSpectrum()
@@ -214,6 +219,7 @@ final class PlayerController: ObservableObject {
         index = nil
         currentTime = 0
         duration = 0
+        status = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
@@ -223,11 +229,42 @@ final class PlayerController: ObservableObject {
         guard queue.indices.contains(i) else { return }
         index = i
         let track = queue[i]
-        let item = AVPlayerItem(url: library.fileURL(for: track))
-        player.replaceCurrentItem(with: item)
-        attachSpectrumTap(to: item)
+        let token = UUID()
+        loadToken = token
         currentTime = 0
         duration = track.duration
+        status = nil
+
+        if let videoID = track.remoteVideoID {
+            // Streamed song: look up a fresh audio URL first (they expire), then play.
+            player.replaceCurrentItem(with: nil)
+            status = "Loading from YouTube…"
+            updateNowPlaying()
+            Task {
+                do {
+                    let info = try await YouTubeAudio.resolve(videoID)
+                    await MainActor.run {
+                        guard self.loadToken == token else { return }   // user moved on meanwhile
+                        self.status = nil
+                        let item = AVPlayerItem(asset: YouTubeAudio.asset(for: info))
+                        self.start(item, autoplay: autoplay, tap: !info.isHLS)
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard self.loadToken == token else { return }
+                        self.status = "Couldn't stream: \(error.localizedDescription)"
+                    }
+                }
+            }
+            return
+        }
+
+        start(AVPlayerItem(url: library.fileURL(for: track)), autoplay: autoplay, tap: true)
+    }
+
+    private func start(_ item: AVPlayerItem, autoplay: Bool, tap: Bool) {
+        player.replaceCurrentItem(with: item)
+        if tap { attachSpectrumTap(to: item) }
         if autoplay {
             try? AVAudioSession.sharedInstance().setActive(true)
             player.play()

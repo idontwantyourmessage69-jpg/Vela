@@ -90,6 +90,12 @@ struct TrackRow: View {
                     .font(.caption)
                     .foregroundStyle(Color.listenAccent)
             }
+            if track.isStream {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Streams from YouTube")
+            }
             if track.isLiked {
                 Image(systemName: "heart.fill")
                     .font(.caption2)
@@ -250,9 +256,9 @@ struct MiniPlayerBar: View {
                     Text(track.title)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                    Text(track.artist)
+                    Text(player.status ?? track.artist)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(player.status == nil ? Color.secondary : Color.watchAccent)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)

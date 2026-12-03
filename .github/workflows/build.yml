@@ -1,0 +1,62 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish the "latest" release
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild \
+            -project Vela.xcodeproj \
+            -scheme Vela \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            -quiet \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Vela.app Payload/
+          zip -qry Vela.ipa Payload
+          ls -lh Vela.ipa
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vela-build-${{ github.run_number }}
+          path: Vela.ipa
+
+      # Rolling "latest" release so the newest IPA always lives at the same URL:
+      #   https://github.com/<owner>/<repo>/releases/download/latest/Vela.ipa
+      - name: Publish "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Vela.ipa \
+            --title "Vela build ${{ github.run_number }}" \
+            --notes "Unsigned IPA from commit ${{ github.sha }}. Install with SideStore." \
+            --target ${{ github.sha }}

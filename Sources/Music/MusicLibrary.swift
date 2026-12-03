@@ -223,6 +223,58 @@ final class MusicLibrary: ObservableObject {
         return track
     }
 
+    /// Saves audio from YouTube as a real song file (Files › On My iPhone › Vela › Music).
+    /// If the video was already linked as a streamed song, that entry becomes the saved song
+    /// (keeping its likes, playlists and edits).
+    @MainActor
+    func addDownloaded(_ audio: Data, videoID: String, title: String, channel: String, duration: Double) async throws -> Track {
+        let song = YouTubeAudio.songInfo(title: title, channel: channel)
+        let safeName = "\(song.artist) - \(song.title)"
+            .components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>"))
+            .joined(separator: "-")
+            .trimmingCharacters(in: .whitespaces)
+        let destination = uniqueDestination(for: String(safeName.prefix(120)) + ".m4a")
+        try audio.write(to: destination, options: .atomic)
+        let relative = "Music/" + destination.lastPathComponent
+
+        // Real length from the file beats the page's estimate.
+        let measured = await MetadataReader.read(destination).duration
+
+        if let i = tracks.firstIndex(where: { $0.remoteVideoID == videoID }) {
+            tracks[i].fileName = relative
+            tracks[i].remoteVideoID = nil
+            if measured > 0 { tracks[i].duration = measured }
+            save()
+            return tracks[i]
+        }
+
+        let id = UUID()
+        let hasArtwork = await saveThumbnail(videoID: videoID, as: id)
+        let track = Track(
+            id: id,
+            fileName: relative,
+            title: song.title,
+            artist: song.artist,
+            album: "Unknown Album",
+            trackNumber: nil,
+            duration: measured > 0 ? measured : duration,
+            hasArtwork: hasArtwork,
+            dateAdded: Date(),
+            likedAt: nil,
+            remoteVideoID: nil
+        )
+        tracks.append(track)
+        save()
+        return track
+    }
+
+    private func saveThumbnail(videoID: String, as id: UUID) async -> Bool {
+        guard let thumbURL = URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"),
+              let data = try? await URLSession.shared.data(from: thumbURL).0,
+              let jpeg = MetadataReader.thumbnail(from: Self.squareCrop(data) ?? data) else { return false }
+        return (try? jpeg.write(to: artworkURL(id), options: .atomic)) != nil
+    }
+
     /// YouTube thumbnails are 4:3 with black bars; crop the middle square for cover art.
     private static func squareCrop(_ data: Data) -> Data? {
         guard let image = UIImage(data: data), let cg = image.cgImage else { return nil }

@@ -22,6 +22,13 @@ final class PlayerController: ObservableObject {
     var isScrubbing = false
     /// Identifies the latest load, so a slow stream lookup can't start a song the user has skipped past.
     private var loadToken = UUID()
+    /// Stream URLs handed over from Watch's player, by video id (valid for this app session).
+    private var streamOverrides: [String: (url: URL, userAgent: String)] = [:]
+
+    /// Remembers the stream Watch's player is using for a video, so Listen can play it without asking YouTube again.
+    func useStream(_ url: URL, userAgent: String, for videoID: String) {
+        streamOverrides[videoID] = (url, userAgent)
+    }
 
     /// Live frequency bands for the visualizer.
     let spectrum = AudioSpectrum()
@@ -240,6 +247,12 @@ final class PlayerController: ObservableObject {
             // Already fetched and converted: play the cached file.
             if let cached = StreamCache.cached(videoID) {
                 start(AVPlayerItem(url: cached), autoplay: autoplay, tap: true, cachedVideoID: videoID)
+                return
+            }
+            // Watch handed over the stream its own player is using: play that directly.
+            if let handed = streamOverrides[videoID] {
+                let asset = YouTubeAudio.streamingAsset(handed.url, userAgent: handed.userAgent)
+                start(AVPlayerItem(asset: asset), autoplay: autoplay, tap: false)
                 return
             }
             // Otherwise look up a fresh stream (URLs expire), fetch/convert if needed, then play.

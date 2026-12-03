@@ -144,31 +144,54 @@ enum YouTubeAudio {
     }
 
     /// Downloads DASH audio in 1 MB ranges (YouTube throttles or refuses large single requests).
-    static func downloadAudio(_ url: URL, length: Int?, userAgent: String,
+    /// `queryRange`: ask for each piece with a `range=` URL parameter, the way YouTube's web player does
+    /// (used for URLs captured from Watch); otherwise a normal Range header.
+    static func downloadAudio(_ url: URL, length: Int?, userAgent: String, queryRange: Bool = false,
                               progress: @escaping (Double) -> Void) async throws -> Data {
         let chunk = 1_048_576
         var data = Data()
         var total = length
         var from = 0
         while total == nil || from < total! {
-            var request = URLRequest(url: url)
+            let to = total.map { min(from + chunk, $0) - 1 } ?? (from + chunk - 1)
+            var request: URLRequest
+            if queryRange, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                var items = (components.queryItems ?? []).filter { $0.name != "range" }
+                items.append(URLQueryItem(name: "range", value: "\(from)-\(to)"))
+                components.queryItems = items
+                request = URLRequest(url: components.url ?? url)
+            } else {
+                request = URLRequest(url: url)
+                request.setValue("bytes=\(from)-\(to)", forHTTPHeaderField: "Range")
+            }
             request.timeoutInterval = 20
             request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            request.setValue("bytes=\(from)-\(from + chunk - 1)", forHTTPHeaderField: "Range")
             let (part, response) = try await URLSession.shared.data(for: request)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let http = response as? HTTPURLResponse
+            let code = http?.statusCode ?? 0
             guard code == 206 || code == 200 else { throw Failure.downloadFailed(code) }
-            if total == nil,
-               let range = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range"),
-               let slash = range.lastIndex(of: "/") {
+            if total == nil, let range = http?.value(forHTTPHeaderField: "Content-Range"), let slash = range.lastIndex(of: "/") {
                 total = Int(range[range.index(after: slash)...])
             }
+            if part.isEmpty { break }
             data.append(part)
             from += part.count
             if let total { progress(min(1, Double(from) / Double(max(total, 1)))) }
-            if code == 200 || part.isEmpty { break }
+            // A plain 200 to a header request means the server sent the whole file at once.
+            if code == 200 && !queryRange { break }
+            if total == nil && queryRange { break }
         }
         return data
+    }
+
+    /// A captured web-player URL, cleaned of the per-request parameters so any byte range can be asked for.
+    static func cleanedCaptureURL(_ url: URL) -> (url: URL, length: Int?) {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return (url, nil) }
+        let dropped: Set<String> = ["range", "rn", "rbuf", "ump", "srfvp", "alr", "cpn"]
+        let items = components.queryItems ?? []
+        let length = items.first(where: { $0.name == "clen" })?.value.flatMap { Int($0) }
+        components.queryItems = items.filter { !dropped.contains($0.name) }
+        return (components.url ?? url, length)
     }
 
     // MARK: - Tidying video titles into song titles

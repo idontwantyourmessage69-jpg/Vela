@@ -114,6 +114,9 @@ enum AdBlocker {
         try { window.webkit.messageHandlers.vela.postMessage(msg); } catch (e) {}
       };
 
+      // Video details seen in player data, by video id (title / channel / length for Send to Listen).
+      const videoDetails = {};
+
       // ---- 2. Strip ad data before the player reads it ----
       const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams', 'adBreakParams'];
       const prune = (o) => {
@@ -121,10 +124,48 @@ enum AdBlocker {
         try {
           if (Array.isArray(o)) { o.forEach(prune); return o; }
           for (const k of AD_KEYS) { if (k in o) delete o[k]; }
+          const d = o.videoDetails;
+          if (d && d.videoId) videoDetails[d.videoId] = { title: d.title || '', author: d.author || '', length: d.lengthSeconds || '' };
           if (o.playerResponse && typeof o.playerResponse === 'object') prune(o.playerResponse);
         } catch (e) {}
         return o;
       };
+
+      // ---- Capture the audio the page's own player streams (used by Send to Listen) ----
+      const currentVideoId = () => {
+        const p = location.pathname;
+        if (p === '/watch') return new URLSearchParams(location.search).get('v');
+        if (p.startsWith('/shorts/')) return p.split('/')[2] || null;
+        return null;
+      };
+      const audioCaptures = {};
+      const noteMediaURL = (u) => {
+        try {
+          if (typeof u !== 'string' || u.indexOf('videoplayback') < 0) return;
+          const url = new URL(u, location.href);
+          if (!(url.searchParams.get('mime') || '').startsWith('audio/mp4')) return;
+          const vid = currentVideoId();
+          if (vid) audioCaptures[vid] = url.toString();
+        } catch (e) {}
+      };
+      const originalFetch = window.fetch;
+      window.fetch = function (input) {
+        try { noteMediaURL(typeof input === 'string' ? input : (input && input.url)); } catch (e) {}
+        return originalFetch.apply(this, arguments);
+      };
+      const originalOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        try { noteMediaURL(String(url)); } catch (e) {}
+        return originalOpen.apply(this, arguments);
+      };
+      // Steer the player to AAC/H.264: WebM/Opus audio can't be turned into a song iOS plays.
+      const preferMP4 = (Cls) => {
+        if (!Cls || typeof Cls.isTypeSupported !== 'function') return;
+        const original = Cls.isTypeSupported.bind(Cls);
+        Cls.isTypeSupported = (type) => (/webm|opus|vp0?9|av01/i.test(type || '') ? false : original(type));
+      };
+      preferMP4(window.MediaSource);
+      preferMP4(window.ManagedMediaSource);
 
       const originalParse = JSON.parse;
       JSON.parse = function (text, reviver) {
@@ -278,6 +319,23 @@ enum AdBlocker {
       };
       document.addEventListener('touchend', endDrag, { passive: true, capture: true });
       document.addEventListener('touchcancel', endDrag, { passive: true, capture: true });
+
+      // Everything the app needs to take this video's audio into Listen.
+      window.__velaAudioSource = () => {
+        const vid = currentVideoId() || '';
+        const v = mainVideo();
+        const src = v ? (v.currentSrc || v.src || '') : '';
+        const d = videoDetails[vid] || {};
+        return JSON.stringify({
+          videoId: vid,
+          capture: audioCaptures[vid] || '',
+          stream: src.startsWith('http') ? src : '',
+          title: d.title || (document.title || '').replace(/ - YouTube$/, ''),
+          author: d.author || '',
+          length: d.length || '',
+          userAgent: navigator.userAgent,
+        });
+      };
 
       window.__velaVideoState = () => {
         const v = mainVideo();

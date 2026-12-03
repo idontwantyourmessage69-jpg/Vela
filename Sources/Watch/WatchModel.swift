@@ -143,6 +143,46 @@ final class WatchModel: NSObject, ObservableObject {
         webView.scrollView.refreshControl?.endRefreshing()
     }
 
+    // MARK: - Audio for Send to Listen
+
+    /// What the page's own player is using for the open video.
+    struct PageAudio {
+        let videoID: String
+        /// Audio-only DASH URL the player fetched (download + convert to save it).
+        let capture: URL?
+        /// Direct stream (HLS / progressive) the video element plays, if not a blob.
+        let stream: URL?
+        let title: String
+        let author: String
+        let duration: Double
+        let userAgent: String
+    }
+
+    func pageAudio() async -> PageAudio? {
+        let js = "(window.__velaAudioSource ? window.__velaAudioSource() : '')"
+        let text: String = await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(js) { result, _ in
+                continuation.resume(returning: result as? String ?? "")
+            }
+        }
+        guard let data = text.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let videoID = json["videoId"] as? String, !videoID.isEmpty else { return nil }
+        func url(_ key: String) -> URL? {
+            guard let s = json[key] as? String, !s.isEmpty else { return nil }
+            return URL(string: s)
+        }
+        return PageAudio(
+            videoID: videoID,
+            capture: url("capture"),
+            stream: url("stream"),
+            title: json["title"] as? String ?? "",
+            author: json["author"] as? String ?? "",
+            duration: Double(json["length"] as? String ?? "") ?? 0,
+            userAgent: json["userAgent"] as? String ?? ""
+        )
+    }
+
     // MARK: - Picture in Picture
 
     func togglePiP() {

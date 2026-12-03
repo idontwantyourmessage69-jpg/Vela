@@ -133,29 +133,71 @@ struct VideoHomeView: View {
         .background(.ultraThinMaterial)
     }
 
-    /// Looks up the video's audio, links it into the library, then plays / queues it.
+    /// Gets the video's audio into Listen, then plays / queues it. Tries, in order:
+    /// 1. the audio Watch's own player is streaming: downloaded, converted and saved as a real song;
+    /// 2. the stream the video element plays (HLS), streamed in Listen;
+    /// 3. asking YouTube directly (can hit "confirm you're not a bot" on some connections).
     private func send(_ action: SendAction) {
         guard let videoID = model.currentVideoID else { return }
         sending = true
         model.flash("Getting audio…")
+        let watch = model
         Task {
             defer { sending = false }
-            do {
-                let info = try await YouTubeAudio.resolve(videoID)
-                let track = await library.addStream(info)
-                switch action {
-                case .play:
-                    model.pauseVideo()
-                    player.play([track], startAt: 0, shuffled: false)
-                    onOpenListen()
-                case .playNext:
-                    player.playNext([track])
-                    model.flash("Plays next in Listen")
-                case .add:
-                    model.flash("Added \u{201C}\(track.title)\u{201D} to Listen")
+            var track: Track?
+            var how = ""
+            var lastError: Error?
+            let page = await watch.pageAudio()
+            let pageMatches = page?.videoID == videoID
+
+            if pageMatches, let page, let capture = page.capture {
+                do {
+                    let cleaned = YouTubeAudio.cleanedCaptureURL(capture)
+                    let raw = try await YouTubeAudio.downloadAudio(cleaned.url, length: cleaned.length,
+                                                                   userAgent: page.userAgent, queryRange: true) { fraction in
+                        Task { @MainActor in watch.notice = "Saving audio… \(Int(fraction * 100))%" }
+                    }
+                    let audio = DashRemuxer.isFragmented(raw) ? try DashRemuxer.convert(raw) : raw
+                    track = try await library.addDownloaded(audio, videoID: videoID, title: page.title,
+                                                            channel: page.author, duration: page.duration)
+                    how = "saved to your phone"
+                } catch {
+                    lastError = error
                 }
-            } catch {
-                model.flash("Couldn't get audio: \(error.localizedDescription)")
+            }
+
+            if track == nil, pageMatches, let page, let stream = page.stream {
+                let info = YouTubeAudio.Info(videoID: videoID, title: page.title, author: page.author,
+                                             duration: page.duration, source: .hls(stream), userAgent: page.userAgent)
+                player.useStream(stream, userAgent: page.userAgent, for: videoID)
+                track = await library.addStream(info)
+                how = "streams via Watch"
+            }
+
+            if track == nil {
+                do {
+                    let info = try await YouTubeAudio.resolve(videoID)
+                    track = await library.addStream(info)
+                    how = "streams from YouTube"
+                } catch {
+                    lastError = lastError ?? error
+                }
+            }
+
+            guard let track else {
+                watch.flash("Couldn't get audio: \(lastError?.localizedDescription ?? "unknown error")")
+                return
+            }
+            switch action {
+            case .play:
+                watch.pauseVideo()
+                player.play([track], startAt: 0, shuffled: false)
+                onOpenListen()
+            case .playNext:
+                player.playNext([track])
+                watch.flash("Plays next in Listen (\(how))")
+            case .add:
+                watch.flash("Added to Listen (\(how))")
             }
         }
     }

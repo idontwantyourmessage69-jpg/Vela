@@ -1,6 +1,6 @@
 # Save to Vela: saving YouTube audio with a-Shell + Shortcuts
 
-Vela's **Watch → ♫ → Save to Phone** runs an iPhone shortcut called **Save to Vela**.
+Vela's **Watch → ⬇︎ Save to Phone** button runs an iPhone shortcut called **Save to Vela**.
 The shortcut uses **a-Shell** (a free command-line app) to run **yt-dlp** (an open-source
 downloader), saves the audio into Vela's folder, and jumps back to Listen, where the song shows up
 with a clean title, artist and the video's thumbnail.
@@ -71,7 +71,7 @@ It saves YouTube's own AAC audio as `.m4a`: no conversion, no quality loss, and 
 5. Done.
 
 ### Using it
-- **In Vela:** open a video in Watch → ♫ → **Save to Phone**. Shortcuts runs, a-Shell downloads
+- **In Vela:** open a video in Watch → tap **⬇︎ Save to Phone** in the toolbar. Shortcuts runs, a-Shell downloads
   (a few seconds for a normal song), then Vela reopens on Listen with the new song.
 - **From the YouTube app or Safari:** Share → **Save to Vela**.
 

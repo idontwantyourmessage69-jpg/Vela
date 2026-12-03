@@ -44,7 +44,7 @@ struct RootView: View {
                 }
                 .transition(.opacity)
             case .video?:
-                VideoHomeView(startURL: watchStart, onExit: backToLauncher, onOpenListen: { switchTo(.music) })
+                VideoHomeView(startURL: watchStart, onExit: backToLauncher)
                     .transition(.move(edge: .trailing))
             case .music?:
                 MusicHomeView(onExit: backToLauncher, onSearchYouTube: { query in

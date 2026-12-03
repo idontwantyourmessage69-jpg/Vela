@@ -5,25 +5,17 @@ import WebKit
 /// Watch mode: mobile YouTube in an ad-blocking web view, with a slim browser toolbar.
 struct VideoHomeView: View {
     let onExit: () -> Void
-    /// Switches the app to Listen (after "Play in Listen").
-    let onOpenListen: () -> Void
     @EnvironmentObject private var player: PlayerController
-    @EnvironmentObject private var library: MusicLibrary
     @StateObject private var model: WatchModel
     @State private var showBlockerInfo = false
-    @State private var showSendOptions = false
-    @State private var sending = false
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("autoPiP") private var autoPiP = true
 
     /// `startURL`: open this page first (e.g. a YouTube search from Listen).
-    init(startURL: URL? = nil, onExit: @escaping () -> Void, onOpenListen: @escaping () -> Void) {
+    init(startURL: URL? = nil, onExit: @escaping () -> Void) {
         self.onExit = onExit
-        self.onOpenListen = onOpenListen
         _model = StateObject(wrappedValue: WatchModel(start: startURL))
     }
-
-    private enum SendAction { case play, playNext, add }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,14 +70,6 @@ struct VideoHomeView: View {
                 SafariView(url: url).ignoresSafeArea()
             }
         }
-        .confirmationDialog("Send to Listen", isPresented: $showSendOptions, titleVisibility: .visible) {
-            Button("Save to Phone") { saveWithShortcut() }
-            Button("Stream in Listen") { send(.play) }
-            Button("Add as Streamed Song") { send(.add) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Save to Phone runs your \u{201C}\(Self.shortcutName)\u{201D} shortcut (a-Shell + yt-dlp) and keeps the song for offline listening. Streaming asks YouTube directly and can be blocked on mobile data.")
-        }
         .alert("Ad blocking", isPresented: $showBlockerInfo) {
             Button(autoPiP ? "Turn Off Auto Picture in Picture" : "Turn On Auto Picture in Picture") { autoPiP.toggle() }
             Button("OK", role: .cancel) {}
@@ -100,15 +84,14 @@ struct VideoHomeView: View {
             barButton("chevron.backward", label: "Back") { model.goBack() }
                 .disabled(!model.canGoBack)
             barButton("house", label: "Home") { model.goHome() }
-            barButton(sending ? "ellipsis" : "music.note.list", label: "Send to Listen",
+            barButton("arrow.down.circle", label: "Save to Phone",
                       tint: model.currentVideoID == nil ? .secondary : .listenAccent) {
                 if model.currentVideoID == nil {
-                    model.flash("Open a video to send it to Listen")
+                    model.flash("Open a video to save its audio")
                 } else {
-                    showSendOptions = true
+                    saveWithShortcut()
                 }
             }
-            .disabled(sending)
             barButton(model.isLoading ? "xmark" : "arrow.clockwise", label: model.isLoading ? "Stop" : "Reload") { model.reloadOrStop() }
             barButton(model.inPiP ? "pip.exit" : "pip.enter",
                       label: model.inPiP ? "Exit Picture in Picture" : "Picture in Picture",
@@ -149,58 +132,6 @@ struct VideoHomeView: View {
 
     /// Name the shortcut must have (see docs/save-to-vela.md).
     static let shortcutName = "Save to Vela"
-
-    /// Streams the video's audio in Listen without saving it. Tries, in order:
-    /// 1. the stream the video element plays (HLS), if it isn't a blob;
-    /// 2. asking YouTube directly (can hit "confirm you're not a bot" on some connections).
-    private func send(_ action: SendAction) {
-        guard let videoID = model.currentVideoID else { return }
-        sending = true
-        model.flash("Getting audio…")
-        let watch = model
-        Task {
-            defer { sending = false }
-            var track: Track?
-            var how = ""
-            var lastError: Error?
-            let page = await watch.pageAudio()
-            let pageMatches = page?.videoID == videoID
-
-            if pageMatches, let page, let stream = page.stream {
-                let info = YouTubeAudio.Info(videoID: videoID, title: page.title, author: page.author,
-                                             duration: page.duration, source: .hls(stream), userAgent: page.userAgent)
-                player.useStream(stream, userAgent: page.userAgent, for: videoID)
-                track = await library.addStream(info)
-                how = "streams via Watch"
-            }
-
-            if track == nil {
-                do {
-                    let info = try await YouTubeAudio.resolve(videoID)
-                    track = await library.addStream(info)
-                    how = "streams from YouTube"
-                } catch {
-                    lastError = lastError ?? error
-                }
-            }
-
-            guard let track else {
-                watch.flash("Couldn't get audio: \(lastError?.localizedDescription ?? "unknown error")")
-                return
-            }
-            switch action {
-            case .play:
-                watch.pauseVideo()
-                player.play([track], startAt: 0, shuffled: false)
-                onOpenListen()
-            case .playNext:
-                player.playNext([track])
-                watch.flash("Plays next in Listen (\(how))")
-            case .add:
-                watch.flash("Added to Listen (\(how))")
-            }
-        }
-    }
 
     private func barButton(_ symbol: String, label: String, tint: Color = .primary, action: @escaping () -> Void) -> some View {
         Button(action: action) {

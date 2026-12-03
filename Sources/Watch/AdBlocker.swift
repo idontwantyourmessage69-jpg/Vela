@@ -291,23 +291,6 @@ enum AdBlocker {
       document.addEventListener('touchend', endDrag, { passive: true, capture: true });
       document.addEventListener('touchcancel', endDrag, { passive: true, capture: true });
 
-      // Everything the app needs to take this video's audio into Listen.
-      window.__velaAudioSource = () => {
-        const vid = currentVideoId() || '';
-        const v = mainVideo();
-        const src = v ? (v.currentSrc || v.src || '') : '';
-        const d = videoDetails[vid] || {};
-        return JSON.stringify({
-          videoId: vid,
-          capture: '',
-          stream: src.startsWith('http') ? src : '',
-          title: d.title || (document.title || '').replace(/ - YouTube$/, ''),
-          author: d.author || '',
-          length: d.length || '',
-          userAgent: navigator.userAgent,
-        });
-      };
-
       window.__velaVideoState = () => {
         const v = mainVideo();
         return !v ? 'none' : (v.paused || v.ended) ? 'paused' : 'playing';

@@ -392,7 +392,7 @@ struct SearchYouTubeRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Search YouTube for \u{201C}\(query)\u{201D}")
                         .lineLimit(1)
-                    Text("Opens in Watch \u{2014} then tap \u{266B} to send a video here")
+                    Text("Opens in Watch \u{2014} then tap the save button to keep a song")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

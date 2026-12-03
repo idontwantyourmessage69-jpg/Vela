@@ -57,9 +57,10 @@ final class AudioSpectrum {
             unprepare: nil,
             process: tapProcess
         )
-        var tap: MTAudioProcessingTap?
-        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
-        guard status == noErr, let tap else { return nil }
+        var tapRef: Unmanaged<MTAudioProcessingTap>?
+        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapRef)
+        // Create returns +1; the audio mix parameters keep their own reference.
+        guard status == noErr, let tap = tapRef?.takeRetainedValue() else { return nil }
 
         let parameters = AVMutableAudioMixInputParameters(track: track)
         parameters.audioTapProcessor = tap

@@ -34,6 +34,13 @@ final class WatchModel: NSObject, ObservableObject {
     @Published var notice: String?
     /// The YouTube video open on screen, if any (enables "Send to Listen").
     @Published private(set) var currentVideoID: String?
+    /// Hidden page saving a video's audio (kept in the view hierarchy so its player runs).
+    @Published private(set) var captureWebView: WKWebView?
+    /// 0...1 while saving audio, nil otherwise.
+    @Published private(set) var captureProgress: Double?
+
+    private var captureChunks: [Int: Data] = [:]
+    private var captureContinuation: CheckedContinuation<CapturedAudio, Error>?
 
     /// Called when a video starts playing (used to pause music).
     var onVideoPlay: (() -> Void)?
@@ -183,6 +190,95 @@ final class WatchModel: NSObject, ObservableObject {
         )
     }
 
+    // MARK: - Saving audio through YouTube's own player
+
+    struct CapturedAudio {
+        let data: Data
+        let title: String
+        let author: String
+        let duration: Double
+    }
+
+    enum CaptureFailure: LocalizedError {
+        case failed(String)
+        var errorDescription: String? {
+            if case .failed(let reason) = self { return reason }
+            return nil
+        }
+    }
+
+    /// Opens the video in a hidden page that plays it muted at 16x and records the audio the
+    /// player feeds to the phone. Uses your normal YouTube session, so it passes YouTube's checks.
+    func captureAudio(videoID: String) async throws -> CapturedAudio {
+        guard captureWebView == nil else { throw CaptureFailure.failed("Already saving another song.") }
+        let view = Self.makeWebView(configuration)
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        captureChunks = [:]
+        captureProgress = 0
+        captureWebView = view
+
+        return try await withCheckedThrowingContinuation { continuation in
+            captureContinuation = continuation
+            view.load(URLRequest(url: URL(string: "https://m.youtube.com/watch?v=\(videoID)#vela-capture")!))
+            // Safety net in case the page never reports back (only for this save).
+            Task { @MainActor [weak self, weak view] in
+                try? await Task.sleep(nanoseconds: 330_000_000_000)
+                guard let self, let view, self.captureWebView === view else { return }
+                self.finishCapture(.failure(CaptureFailure.failed("Saving took too long.")))
+            }
+        }
+    }
+
+    private func finishCapture(_ result: Result<CapturedAudio, Error>) {
+        guard let continuation = captureContinuation else { return }
+        captureContinuation = nil
+        if let view = captureWebView {
+            pauseAll(in: view)
+            view.stopLoading()
+        }
+        captureWebView = nil
+        captureProgress = nil
+        captureChunks = [:]
+        continuation.resume(with: result)
+    }
+
+    private func handleCapture(_ message: [String: Any], type: String) {
+        switch type {
+        case "captureProgress":
+            if let fraction = message["fraction"] as? Double { captureProgress = fraction }
+        case "captureChunk":
+            if let index = message["index"] as? Int, let text = message["data"] as? String,
+               let data = Data(base64Encoded: text) {
+                captureChunks[index] = data
+            }
+        case "captureDone":
+            let count = message["chunks"] as? Int ?? 0
+            var audio = Data()
+            for i in 0..<count {
+                guard let part = captureChunks[i] else {
+                    finishCapture(.failure(CaptureFailure.failed("Part of the audio went missing.")))
+                    return
+                }
+                audio.append(part)
+            }
+            guard !audio.isEmpty else {
+                finishCapture(.failure(CaptureFailure.failed("YouTube's player didn't load any audio.")))
+                return
+            }
+            finishCapture(.success(CapturedAudio(
+                data: audio,
+                title: message["title"] as? String ?? "",
+                author: message["author"] as? String ?? "",
+                duration: Double(message["length"] as? String ?? "") ?? 0
+            )))
+        case "captureFailed":
+            finishCapture(.failure(CaptureFailure.failed(message["reason"] as? String ?? "Saving failed.")))
+        default:
+            break   // the hidden page's other chatter (video state, ads) is ignored
+        }
+    }
+
     // MARK: - Picture in Picture
 
     func togglePiP() {
@@ -299,6 +395,10 @@ final class WatchModel: NSObject, ObservableObject {
 
     fileprivate func handle(_ body: Any, from source: WKWebView?) {
         guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
+        if let capture = captureWebView, source === capture {
+            handleCapture(message, type: type)
+            return
+        }
         let fromParked = source != nil && source === parkedWebView
         let fromScreen = source == nil || source === webView
 

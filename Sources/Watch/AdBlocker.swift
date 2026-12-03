@@ -138,26 +138,6 @@ enum AdBlocker {
         if (p.startsWith('/shorts/')) return p.split('/')[2] || null;
         return null;
       };
-      const audioCaptures = {};
-      const noteMediaURL = (u) => {
-        try {
-          if (typeof u !== 'string' || u.indexOf('videoplayback') < 0) return;
-          const url = new URL(u, location.href);
-          if (!(url.searchParams.get('mime') || '').startsWith('audio/mp4')) return;
-          const vid = currentVideoId();
-          if (vid) audioCaptures[vid] = url.toString();
-        } catch (e) {}
-      };
-      const originalFetch = window.fetch;
-      window.fetch = function (input) {
-        try { noteMediaURL(typeof input === 'string' ? input : (input && input.url)); } catch (e) {}
-        return originalFetch.apply(this, arguments);
-      };
-      const originalOpen = XMLHttpRequest.prototype.open;
-      XMLHttpRequest.prototype.open = function (method, url) {
-        try { noteMediaURL(String(url)); } catch (e) {}
-        return originalOpen.apply(this, arguments);
-      };
       // Steer the player to AAC/H.264: WebM/Opus audio can't be turned into a song iOS plays.
       const preferMP4 = (Cls) => {
         if (!Cls || typeof Cls.isTypeSupported !== 'function') return;
@@ -166,6 +146,43 @@ enum AdBlocker {
       };
       preferMP4(window.MediaSource);
       preferMP4(window.ManagedMediaSource);
+
+      // ---- Save-audio pages (opened hidden by the app with #vela-capture) ----
+      // However YouTube delivers media, its player hands the audio to the browser through an audio
+      // SourceBuffer as plain MP4 fragments. Record those, play through at 16x muted, then send them over.
+      const captureMode = location.hash.indexOf('vela-capture') >= 0;
+      const capturedAudio = [];
+      let capturedBytes = 0;
+      const playerShowingAd = () => !!document.querySelector('.html5-video-player.ad-showing, .html5-video-player.ad-interrupting');
+
+      const tagAudioBuffers = (Cls) => {
+        if (!Cls || !Cls.prototype || typeof Cls.prototype.addSourceBuffer !== 'function') return;
+        const original = Cls.prototype.addSourceBuffer;
+        Cls.prototype.addSourceBuffer = function (type) {
+          const buffer = original.apply(this, arguments);
+          try { buffer.__velaAudio = /^audio\//i.test(String(type || '')); } catch (e) {}
+          return buffer;
+        };
+      };
+      if (captureMode) {
+        tagAudioBuffers(window.MediaSource);
+        tagAudioBuffers(window.ManagedMediaSource);
+        if (window.SourceBuffer && SourceBuffer.prototype.appendBuffer) {
+          const originalAppend = SourceBuffer.prototype.appendBuffer;
+          SourceBuffer.prototype.appendBuffer = function (data) {
+            if (this.__velaAudio && !playerShowingAd()) {
+              try {
+                const view = data instanceof ArrayBuffer
+                  ? new Uint8Array(data)
+                  : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+                capturedAudio.push(new Uint8Array(view));
+                capturedBytes += view.byteLength;
+              } catch (e) {}
+            }
+            return originalAppend.apply(this, arguments);
+          };
+        }
+      }
 
       const originalParse = JSON.parse;
       JSON.parse = function (text, reviver) {
@@ -328,7 +345,7 @@ enum AdBlocker {
         const d = videoDetails[vid] || {};
         return JSON.stringify({
           videoId: vid,
-          capture: audioCaptures[vid] || '',
+          capture: '',
           stream: src.startsWith('http') ? src : '',
           title: d.title || (document.title || '').replace(/ - YouTube$/, ''),
           author: d.author || '',
@@ -336,6 +353,57 @@ enum AdBlocker {
           userAgent: navigator.userAgent,
         });
       };
+
+      // Drive a save-audio page: play muted at 16x to the end, then hand the recorded audio to the app.
+      if (captureMode) {
+        let finished = false;
+        const started = Date.now();
+        const toBase64 = (bytes) => {
+          let text = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+          }
+          return btoa(text);
+        };
+        const finish = (ok, reason) => {
+          if (finished) return;
+          finished = true;
+          const v = document.querySelector('video');
+          if (v) { try { v.pause(); } catch (e) {} }
+          if (!ok) { post({ type: 'captureFailed', reason: reason || 'Saving failed.' }); return; }
+          const all = new Uint8Array(capturedBytes);
+          let offset = 0;
+          capturedAudio.forEach((part) => { all.set(part, offset); offset += part.length; });
+          const size = 393216;
+          const total = Math.ceil(all.length / size);
+          for (let i = 0; i < total; i++) {
+            post({ type: 'captureChunk', index: i, data: toBase64(all.subarray(i * size, (i + 1) * size)) });
+          }
+          const vid = currentVideoId() || '';
+          const d = videoDetails[vid] || {};
+          post({
+            type: 'captureDone', chunks: total,
+            title: d.title || (document.title || '').replace(/ - YouTube$/, ''),
+            author: d.author || '', length: d.length || '',
+          });
+        };
+        setInterval(() => {
+          if (finished) return;
+          const v = document.querySelector('video');
+          if (v && !playerShowingAd()) {
+            v.muted = true;
+            if (v.playbackRate !== 16) { try { v.playbackRate = 16; } catch (e) {} }
+            if (v.paused && !v.ended) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+            if (isFinite(v.duration) && v.duration > 0) {
+              post({ type: 'captureProgress', fraction: Math.min(1, v.currentTime / v.duration) });
+              if (v.ended || v.currentTime >= v.duration - 0.3) finish(true);
+            }
+          }
+          const elapsed = Date.now() - started;
+          if (elapsed > 30000 && capturedBytes === 0) finish(false, "YouTube's player didn't load any audio.");
+          if (elapsed > 300000) finish(false, 'Saving took too long.');
+        }, 250);
+      }
 
       window.__velaVideoState = () => {
         const v = mainVideo();

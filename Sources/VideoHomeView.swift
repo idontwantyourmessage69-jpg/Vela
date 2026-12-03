@@ -28,7 +28,7 @@ struct VideoHomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                WebViewContainer(active: model.webView, parked: model.parkedWebView)
+                WebViewContainer(active: model.webView, parked: model.parkedWebView, capture: model.captureWebView)
                     .background(Color.black)
 
                 if model.isLoading {
@@ -40,7 +40,14 @@ struct VideoHomeView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if let notice = model.notice {
+                if let fraction = model.captureProgress {
+                    Text("Saving audio\u{2026} \(Int(fraction * 100))%")
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 14)
+                } else if let notice = model.notice {
                     Text(notice)
                         .font(.subheadline.weight(.medium))
                         .padding(.horizontal, 14)
@@ -150,20 +157,19 @@ struct VideoHomeView: View {
             let page = await watch.pageAudio()
             let pageMatches = page?.videoID == videoID
 
-            if pageMatches, let page, let capture = page.capture {
-                do {
-                    let cleaned = YouTubeAudio.cleanedCaptureURL(capture)
-                    let raw = try await YouTubeAudio.downloadAudio(cleaned.url, length: cleaned.length,
-                                                                   userAgent: page.userAgent, queryRange: true) { fraction in
-                        Task { @MainActor in watch.notice = "Saving audio… \(Int(fraction * 100))%" }
-                    }
-                    let audio = DashRemuxer.isFragmented(raw) ? try DashRemuxer.convert(raw) : raw
-                    track = try await library.addDownloaded(audio, videoID: videoID, title: page.title,
-                                                            channel: page.author, duration: page.duration)
-                    how = "saved to your phone"
-                } catch {
-                    lastError = error
-                }
+            // 1. Record the audio YouTube's own player feeds to the phone (hidden page, 16x, muted).
+            do {
+                let captured = try await watch.captureAudio(videoID: videoID)
+                let audio = DashRemuxer.isFragmented(captured.data) ? try DashRemuxer.convert(captured.data) : captured.data
+                track = try await library.addDownloaded(
+                    audio, videoID: videoID,
+                    title: captured.title.isEmpty ? (page?.title ?? "") : captured.title,
+                    channel: captured.author.isEmpty ? (page?.author ?? "") : captured.author,
+                    duration: captured.duration
+                )
+                how = "saved to your phone"
+            } catch {
+                lastError = error
             }
 
             if track == nil, pageMatches, let page, let stream = page.stream {
@@ -229,31 +235,34 @@ struct VideoHomeView: View {
 private struct WebViewContainer: UIViewRepresentable {
     let active: WKWebView
     let parked: WKWebView?
+    let capture: WKWebView?
 
     func makeUIView(context: Context) -> WebHostView {
         let host = WebHostView()
         host.backgroundColor = .black
-        host.show(active: active, parked: parked)
+        host.show(active: active, parked: parked, capture: capture)
         return host
     }
 
     func updateUIView(_ uiView: WebHostView, context: Context) {
-        uiView.show(active: active, parked: parked)
+        uiView.show(active: active, parked: parked, capture: capture)
     }
 }
 
+/// Stacks the pages: hidden save-audio page at the back, parked PiP page, on-screen page in front.
+/// Hidden pages stay in the hierarchy (covered) so iOS keeps their players running.
 final class WebHostView: UIView {
-    func show(active: WKWebView, parked: WKWebView?) {
-        for view in subviews where view !== active && view !== parked {
+    func show(active: WKWebView, parked: WKWebView?, capture: WKWebView?) {
+        let keep = [capture, parked, active].compactMap { $0 }
+        for view in subviews where !keep.contains(where: { $0 === view }) {
             view.removeFromSuperview()
         }
-        for view in [parked, active].compactMap({ $0 }) where view.superview !== self {
+        for view in keep where view.superview !== self {
             view.frame = bounds
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             addSubview(view)
         }
-        if let parked { sendSubviewToBack(parked) }
-        bringSubviewToFront(active)
+        for view in keep { bringSubviewToFront(view) }   // back to front: capture, parked, active
     }
 }
 

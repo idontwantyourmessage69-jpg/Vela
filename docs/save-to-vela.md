@@ -34,8 +34,15 @@ It saves YouTube's own AAC audio as `.m4a`: no conversion, no quality loss, and 
    ```
    showmarks
    ```
-   Note the bookmark name it lists for that folder (normally **`Vela`**). If it's different,
-   use that name wherever these steps say `Vela` after `jump`.
+   The bookmark is named after the folder's real name, which is **`Documents`** (Files just
+   *shows* it as "Vela"). Rename it so the commands below work:
+   ```
+   renamemark Documents Vela
+   ```
+   Run `showmarks` again: one line should now start with **`Vela`**.
+
+   > Updating Vela from SideStore keeps this bookmark (and all your songs). Only deleting and
+   > reinstalling Vela gives it a new folder; then redo this step.
 5. **Try a real save:**
    ```
    jump Vela
@@ -93,7 +100,7 @@ yt-dlp -f bestaudio -x --audio-format mp3 --no-playlist -o "Music/%(uploader)s ~
 | What you see | What to do |
 |---|---|
 | "Sign in to confirm you're not a bot" | Try on Wi-Fi. Update yt-dlp (`pip install -U yt-dlp`). Some networks stay flagged for a while. |
-| `jump: ... not found` / no such bookmark | Run `showmarks` and use the exact name it lists; or redo `pickFolder`. |
+| `jump: ... not found` / no such bookmark | Run `showmarks`. If the Vela folder is listed as `Documents`, run `renamemark Documents Vela`. Otherwise redo `pickFolder`. |
 | "Requested format is not available" | Use `-f bestaudio` instead of `-f "140/bestaudio[ext=m4a]"` (may give a format iOS can't play; tell me what extension you get). |
 | Warnings about a missing JavaScript runtime | Usually harmless: yt-dlp falls back to formats that don't need one. If no audio formats are listed, tell me. |
 | Shortcut opens a-Shell but nothing runs | Make sure the action runs **in the app**, and that the first line is `jump Vela`. |

@@ -55,9 +55,14 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
-            // An audio file shared to Vela ("Open in…" / Share sheet): add it and show Listen.
             Task {
-                await library.importFiles([url])
+                if url.scheme?.lowercased() == "vela" {
+                    // vela://listen: the "Save to Vela" shortcut finished; pick up the new song.
+                    await library.refresh()
+                } else {
+                    // An audio file shared to Vela ("Open in…" / Share sheet): add it.
+                    await library.importFiles([url])
+                }
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = .music }
             }
         }

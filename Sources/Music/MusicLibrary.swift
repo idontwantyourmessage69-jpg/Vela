@@ -176,7 +176,14 @@ final class MusicLibrary: ObservableObject {
             hasArtwork = (try? jpeg.write(to: artworkURL(id), options: .atomic)) != nil
         }
 
-        let guess = Self.guessFromFileName(url.deletingPathExtension().lastPathComponent)
+        let stem = url.deletingPathExtension().lastPathComponent
+        var guess = Self.guessFromFileName(stem)
+        // Saved by the "Save to Vela" shortcut: "Channel ~~ Video title [videoID]".
+        if let saved = Self.parseShortcutName(stem) {
+            let song = YouTubeAudio.songInfo(title: saved.title, channel: saved.channel)
+            guess = (artist: Optional(song.artist), title: song.title)
+            if !hasArtwork { hasArtwork = await saveThumbnail(videoID: saved.videoID, as: id) }
+        }
         return Track(
             id: id,
             fileName: relativePath,
@@ -282,6 +289,17 @@ final class MusicLibrary: ObservableObject {
         let rect = CGRect(x: (cg.width - side) / 2, y: (cg.height - side) / 2, width: side, height: side)
         guard let cropped = cg.cropping(to: rect) else { return nil }
         return UIImage(cgImage: cropped).jpegData(compressionQuality: 0.9)
+    }
+
+    /// Reads the file name the "Save to Vela" shortcut gives songs: "Channel ~~ Video title [videoID]".
+    static func parseShortcutName(_ name: String) -> (channel: String, title: String, videoID: String)? {
+        guard let regex = try? NSRegularExpression(pattern: #"^(.*?) ~~ (.*) \[([A-Za-z0-9_-]{11})\]$"#),
+              let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+              match.numberOfRanges == 4,
+              let channel = Range(match.range(at: 1), in: name),
+              let title = Range(match.range(at: 2), in: name),
+              let videoID = Range(match.range(at: 3), in: name) else { return nil }
+        return (String(name[channel]), String(name[title]), String(name[videoID]))
     }
 
     /// "Artist - Title.mp3" is the common untagged naming, so use it when tags are missing.

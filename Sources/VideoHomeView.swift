@@ -28,7 +28,7 @@ struct VideoHomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                WebViewContainer(active: model.webView, parked: model.parkedWebView, capture: model.captureWebView)
+                WebViewContainer(active: model.webView, parked: model.parkedWebView, capture: nil)
                     .background(Color.black)
 
                 if model.isLoading {
@@ -40,14 +40,7 @@ struct VideoHomeView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if let fraction = model.captureProgress {
-                    Text("Saving audio\u{2026} \(Int(fraction * 100))%")
-                        .font(.subheadline.weight(.medium).monospacedDigit())
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.bottom, 14)
-                } else if let notice = model.notice {
+                if let notice = model.notice {
                     Text(notice)
                         .font(.subheadline.weight(.medium))
                         .padding(.horizontal, 14)
@@ -86,12 +79,12 @@ struct VideoHomeView: View {
             }
         }
         .confirmationDialog("Send to Listen", isPresented: $showSendOptions, titleVisibility: .visible) {
-            Button("Play in Listen") { send(.play) }
-            Button("Play Next in Listen") { send(.playNext) }
-            Button("Add to Listen Library") { send(.add) }
+            Button("Save to Phone") { saveWithShortcut() }
+            Button("Stream in Listen") { send(.play) }
+            Button("Add as Streamed Song") { send(.add) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Plays this video's audio as a song. It's saved to your library as a streamed song.")
+            Text("Save to Phone runs your \u{201C}\(Self.shortcutName)\u{201D} shortcut (a-Shell + yt-dlp) and keeps the song for offline listening. Streaming asks YouTube directly and can be blocked on mobile data.")
         }
         .alert("Ad blocking", isPresented: $showBlockerInfo) {
             Button(autoPiP ? "Turn Off Auto Picture in Picture" : "Turn On Auto Picture in Picture") { autoPiP.toggle() }
@@ -140,10 +133,26 @@ struct VideoHomeView: View {
         .background(.ultraThinMaterial)
     }
 
-    /// Gets the video's audio into Listen, then plays / queues it. Tries, in order:
-    /// 1. the audio Watch's own player is streaming: downloaded, converted and saved as a real song;
-    /// 2. the stream the video element plays (HLS), streamed in Listen;
-    /// 3. asking YouTube directly (can hit "confirm you're not a bot" on some connections).
+    /// Runs the "Save to Vela" shortcut (a-Shell + yt-dlp) with this video's link. The shortcut saves the
+    /// audio into Vela's Music folder and reopens Vela (vela://), where Listen picks the new song up.
+    private func saveWithShortcut() {
+        guard let videoID = model.currentVideoID else { return }
+        let link = "https://www.youtube.com/watch?v=\(videoID)"
+        let encode: (String) -> String = { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0 }
+        let address = "shortcuts://run-shortcut?name=\(encode(Self.shortcutName))&input=text&text=\(encode(link))"
+        guard let url = URL(string: address) else { return }
+        model.pauseVideo()
+        UIApplication.shared.open(url) { opened in
+            if !opened { model.flash("Couldn't open Shortcuts") }
+        }
+    }
+
+    /// Name the shortcut must have (see docs/save-to-vela.md).
+    static let shortcutName = "Save to Vela"
+
+    /// Streams the video's audio in Listen without saving it. Tries, in order:
+    /// 1. the stream the video element plays (HLS), if it isn't a blob;
+    /// 2. asking YouTube directly (can hit "confirm you're not a bot" on some connections).
     private func send(_ action: SendAction) {
         guard let videoID = model.currentVideoID else { return }
         sending = true
@@ -157,22 +166,7 @@ struct VideoHomeView: View {
             let page = await watch.pageAudio()
             let pageMatches = page?.videoID == videoID
 
-            // 1. Record the audio YouTube's own player feeds to the phone (hidden page, 16x, muted).
-            do {
-                let captured = try await watch.captureAudio(videoID: videoID)
-                let audio = DashRemuxer.isFragmented(captured.data) ? try DashRemuxer.convert(captured.data) : captured.data
-                track = try await library.addDownloaded(
-                    audio, videoID: videoID,
-                    title: captured.title.isEmpty ? (page?.title ?? "") : captured.title,
-                    channel: captured.author.isEmpty ? (page?.author ?? "") : captured.author,
-                    duration: captured.duration
-                )
-                how = "saved to your phone"
-            } catch {
-                lastError = error
-            }
-
-            if track == nil, pageMatches, let page, let stream = page.stream {
+            if pageMatches, let page, let stream = page.stream {
                 let info = YouTubeAudio.Info(videoID: videoID, title: page.title, author: page.author,
                                              duration: page.duration, source: .hls(stream), userAgent: page.userAgent)
                 player.useStream(stream, userAgent: page.userAgent, for: videoID)

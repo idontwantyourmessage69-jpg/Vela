@@ -214,6 +214,53 @@ enum AdBlocker {
       document.addEventListener('play', (e) => {
         if (e.target && e.target.tagName === 'VIDEO' && !inAd) post({ type: 'videoPlay' });
       }, true);
+
+      // ---- Picture in Picture ----
+      // YouTube marks its videos as PiP-disabled; undo that, and give the app a toggle to call.
+      const mainVideo = () => {
+        const videos = Array.from(document.querySelectorAll('video'));
+        return videos.find((v) => !v.paused) || videos.find((v) => v.readyState > 0) || videos[0] || null;
+      };
+      const isPiP = (v) => !!v && (v.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === v);
+
+      const unlockPiP = () => {
+        document.querySelectorAll('video').forEach((v) => {
+          if (v.disablePictureInPicture) v.disablePictureInPicture = false;
+          if (v.hasAttribute('disablepictureinpicture')) v.removeAttribute('disablepictureinpicture');
+        });
+      };
+      setInterval(unlockPiP, 1000);
+
+      const reportVideo = () => {
+        const v = mainVideo();
+        post({ type: 'videoState', present: !!v, playing: !!v && !v.paused && !v.ended, pip: isPiP(v) });
+      };
+      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'webkitpresentationmodechanged', 'enterpictureinpicture', 'leavepictureinpicture']
+        .forEach((name) => document.addEventListener(name, reportVideo, true));
+
+      // mode: 'toggle' | 'enter' | 'exit'. Returns what happened, for the app to show.
+      window.__velaPiP = (mode) => {
+        unlockPiP();
+        const v = mainVideo();
+        if (!v) return 'no-video';
+        const inPiP = isPiP(v);
+        const want = mode === 'enter' ? true : mode === 'exit' ? false : !inPiP;
+        if (want === inPiP) return inPiP ? 'pip' : 'inline';
+        try {
+          if (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')) {
+            v.webkitSetPresentationMode(want ? 'picture-in-picture' : 'inline');
+          } else if (want && v.requestPictureInPicture) {
+            v.requestPictureInPicture();
+          } else if (!want && document.exitPictureInPicture) {
+            document.exitPictureInPicture();
+          } else {
+            return 'unsupported';
+          }
+          return want ? 'pip' : 'inline';
+        } catch (e) {
+          return 'error';
+        }
+      };
     })();
     """#
 }

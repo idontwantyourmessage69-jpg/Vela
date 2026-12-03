@@ -8,6 +8,8 @@ struct VideoHomeView: View {
     @EnvironmentObject private var player: PlayerController
     @StateObject private var model = WatchModel()
     @State private var showBlockerInfo = false
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("autoPiP") private var autoPiP = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,6 +25,18 @@ struct VideoHomeView: View {
                         .transition(.opacity)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let notice = model.notice {
+                    Text(notice)
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 14)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.notice)
 
             toolbar
         }
@@ -34,12 +48,24 @@ struct VideoHomeView: View {
             model.onVideoPlay = { [weak music] in music?.pause() }
         }
         .onDisappear { model.pauseVideo() }
+        .onChange(of: scenePhase) { phase in
+            // Leaving the app with a video playing floats it in PiP (like the YouTube app); coming back docks it.
+            switch phase {
+            case .inactive, .background:
+                if autoPiP { model.appWillResign() }
+            case .active:
+                model.appDidBecomeActive()
+            @unknown default:
+                break
+            }
+        }
         .sheet(isPresented: Binding(get: { model.externalURL != nil }, set: { if !$0 { model.externalURL = nil } })) {
             if let url = model.externalURL {
                 SafariView(url: url).ignoresSafeArea()
             }
         }
         .alert("Ad blocking", isPresented: $showBlockerInfo) {
+            Button(autoPiP ? "Turn Off Auto Picture in Picture" : "Turn On Auto Picture in Picture") { autoPiP.toggle() }
             Button("OK", role: .cancel) {}
         } message: {
             Text(blockerSummary)
@@ -55,6 +81,9 @@ struct VideoHomeView: View {
                 .disabled(!model.canGoForward)
             barButton("house", label: "Home") { model.goHome() }
             barButton(model.isLoading ? "xmark" : "arrow.clockwise", label: model.isLoading ? "Stop" : "Reload") { model.reloadOrStop() }
+            barButton(model.inPiP ? "pip.exit" : "pip.enter",
+                      label: model.inPiP ? "Exit Picture in Picture" : "Picture in Picture",
+                      tint: model.inPiP ? .watchAccent : (model.hasVideo ? .primary : .secondary)) { model.togglePiP() }
             Button { showBlockerInfo = true } label: {
                 HStack(spacing: 3) {
                     Image(systemName: model.rulesActive ? "checkmark.shield.fill" : "shield")
@@ -75,7 +104,7 @@ struct VideoHomeView: View {
         .background(.ultraThinMaterial)
     }
 
-    private func barButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+    private func barButton(_ symbol: String, label: String, tint: Color = .primary, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .medium))
@@ -83,7 +112,7 @@ struct VideoHomeView: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(label)
-        .tint(.primary)
+        .tint(tint)
     }
 
     private var blockerSummary: String {

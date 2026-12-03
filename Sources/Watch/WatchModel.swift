@@ -15,6 +15,15 @@ final class WatchModel: NSObject, ObservableObject {
     @Published private(set) var rulesActive = false
     /// A non-YouTube link the user tapped; shown in a Safari sheet instead of leaving the app's YouTube view.
     @Published var externalURL: URL?
+    /// Video state reported by the page (drives the PiP button and auto-PiP).
+    @Published private(set) var hasVideo = false
+    @Published private(set) var videoPlaying = false
+    @Published private(set) var inPiP = false
+    /// Short message to flash on screen (e.g. "Start a video first").
+    @Published var notice: String?
+
+    /// Set when PiP was started automatically on leaving the app, so it can be undone on return.
+    private var autoStartedPiP = false
 
     /// Called when a video starts playing (used to pause music).
     var onVideoPlay: (() -> Void)?
@@ -85,12 +94,63 @@ final class WatchModel: NSObject, ObservableObject {
         refreshControl.endRefreshing()
     }
 
+    // MARK: - Picture in Picture
+
+    func togglePiP() {
+        runPiP("toggle") { [weak self] result in
+            switch result {
+            case "no-video": self?.flash("Start a video first")
+            case "unsupported", "error": self?.flash("Picture in Picture isn't available for this video")
+            default: break
+            }
+        }
+    }
+
+    /// The app is about to leave the screen: float the playing video so it keeps going.
+    func appWillResign() {
+        guard videoPlaying, !inPiP else { return }
+        runPiP("enter") { [weak self] result in
+            if result == "pip" { self?.autoStartedPiP = true }
+        }
+    }
+
+    /// Back in the app: if PiP was started automatically, put the video back in the page.
+    func appDidBecomeActive() {
+        guard autoStartedPiP else { return }
+        autoStartedPiP = false
+        runPiP("exit") { _ in }
+    }
+
+    private func runPiP(_ mode: String, completion: @escaping @MainActor (String) -> Void) {
+        // evaluateJavaScript counts as a user gesture, which WebKit requires for PiP.
+        webView.evaluateJavaScript("(window.__velaPiP ? window.__velaPiP('\(mode)') : 'no-video')") { result, _ in
+            let text = result as? String ?? "error"
+            Task { @MainActor in completion(text) }
+        }
+    }
+
+    private func flash(_ text: String) {
+        notice = text
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if self?.notice == text { self?.notice = nil }
+        }
+    }
+
     fileprivate func handle(_ body: Any) {
         guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
         switch type {
-        case "adSkipped": adsSkipped += 1
-        case "videoPlay": onVideoPlay?()
-        default: break
+        case "adSkipped":
+            adsSkipped += 1
+        case "videoPlay":
+            onVideoPlay?()
+        case "videoState":
+            hasVideo = message["present"] as? Bool ?? false
+            videoPlaying = message["playing"] as? Bool ?? false
+            inPiP = message["pip"] as? Bool ?? false
+            if !inPiP { autoStartedPiP = false }
+        default:
+            break
         }
     }
 

@@ -236,7 +236,7 @@ struct MiniPlayerBar: View {
     @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
 
     var body: some View {
-        if let track = player.current {
+        if let track = player.current, !ui.isSelecting {
             HStack(spacing: 12) {
                 if artMode == .visualizer {
                     LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id), detailed: false)

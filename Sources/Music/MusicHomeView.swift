@@ -7,6 +7,8 @@ final class MusicUIState: ObservableObject {
     @Published var addToPlaylist: TrackSelection?
     @Published var editTracks: TrackSelection?
     @Published var confirmDelete: TrackSelection?
+    /// True while a list is in Select mode; the mini player steps aside so the selection bar isn't covered.
+    @Published var isSelecting = false
 }
 
 /// Listen mode: Songs / Albums / Playlists tabs with a mini player.
@@ -162,6 +164,17 @@ struct TrackListScreen<Header: View>: View {
         }
         .onChange(of: tracks.map(\.id)) { _ in
             selection.removeAll()
+        }
+        .onChange(of: selecting) { isOn in
+            ui.isSelecting = isOn
+        }
+        .onDisappear {
+            // Leaving the screen mid-selection: drop out of Select mode and bring the mini player back.
+            if selecting {
+                selecting = false
+                selection.removeAll()
+                ui.isSelecting = false
+            }
         }
     }
 

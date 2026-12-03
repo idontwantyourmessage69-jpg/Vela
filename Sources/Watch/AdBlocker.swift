@@ -238,6 +238,48 @@ enum AdBlocker {
       ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'webkitpresentationmodechanged', 'enterpictureinpicture', 'leavepictureinpicture']
         .forEach((name) => document.addEventListener(name, reportVideo, true));
 
+      // ---- Drag the player down to minimise it into PiP (app then shows YouTube home) ----
+      let drag = null;
+      const playerArea = (el) => el && el.closest && el.closest('#player-container-id, .player-container, ytm-player, #player, .html5-video-player');
+      const inFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+      document.addEventListener('touchstart', (e) => {
+        drag = null;
+        if (e.touches.length !== 1 || inFullscreen() || !location.pathname.startsWith('/watch')) return;
+        const area = playerArea(e.target);
+        if (!area || !mainVideo()) return;
+        const t = e.touches[0];
+        drag = { x: t.clientX, y: t.clientY, area };
+      }, { passive: true, capture: true });
+      document.addEventListener('touchmove', (e) => {
+        if (!drag) return;
+        const t = e.touches[0];
+        const dy = t.clientY - drag.y;
+        const dx = Math.abs(t.clientX - drag.x);
+        if (dy > 0 && dx < 60) {
+          const d = Math.min(dy, 220);
+          drag.area.style.transition = 'none';
+          drag.area.style.transform = `translateY(${d * 0.6}px) scale(${1 - d / 900})`;
+        }
+      }, { passive: true, capture: true });
+      const endDrag = (e) => {
+        if (!drag) return;
+        const t = e.changedTouches && e.changedTouches[0];
+        const dy = t ? t.clientY - drag.y : 0;
+        const dx = t ? Math.abs(t.clientX - drag.x) : 999;
+        const area = drag.area;
+        drag = null;
+        area.style.transition = 'transform 0.25s ease';
+        area.style.transform = '';
+        if (dy > 110 && dx < 80) post({ type: 'dragDown' });
+      };
+      document.addEventListener('touchend', endDrag, { passive: true, capture: true });
+      document.addEventListener('touchcancel', endDrag, { passive: true, capture: true });
+
+      window.__velaVideoState = () => {
+        const v = mainVideo();
+        return !v ? 'none' : (v.paused || v.ended) ? 'paused' : 'playing';
+      };
+
       // mode: 'toggle' | 'enter' | 'exit'. Returns what happened, for the app to show.
       window.__velaPiP = (mode) => {
         unlockPiP();

@@ -14,7 +14,7 @@ struct VideoHomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                WebViewContainer(webView: model.webView)
+                WebViewContainer(active: model.webView, parked: model.parkedWebView)
                     .background(Color.black)
 
                 if model.isLoading {
@@ -126,16 +126,37 @@ struct VideoHomeView: View {
     }
 }
 
-/// Hosts the model's WKWebView in SwiftUI.
+/// Hosts the on-screen page, plus the parked page (whose video is in PiP) hidden behind it.
+/// The parked page has to stay in the view hierarchy or iOS would end its PiP.
 private struct WebViewContainer: UIViewRepresentable {
-    let webView: WKWebView
+    let active: WKWebView
+    let parked: WKWebView?
 
-    func makeUIView(context: Context) -> WKWebView {
-        webView.overrideUserInterfaceStyle = .dark
-        return webView
+    func makeUIView(context: Context) -> WebHostView {
+        let host = WebHostView()
+        host.backgroundColor = .black
+        host.show(active: active, parked: parked)
+        return host
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WebHostView, context: Context) {
+        uiView.show(active: active, parked: parked)
+    }
+}
+
+final class WebHostView: UIView {
+    func show(active: WKWebView, parked: WKWebView?) {
+        for view in subviews where view !== active && view !== parked {
+            view.removeFromSuperview()
+        }
+        for view in [parked, active].compactMap({ $0 }) where view.superview !== self {
+            view.frame = bounds
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(view)
+        }
+        if let parked { sendSubviewToBack(parked) }
+        bringSubviewToFront(active)
+    }
 }
 
 /// In-app Safari for links that leave YouTube.

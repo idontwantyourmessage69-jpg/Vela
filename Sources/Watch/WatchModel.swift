@@ -1,11 +1,21 @@
 import Combine
 import WebKit
 
-/// Owns the Watch-mode web view: ad blocking, navigation rules, popup blocking, and
+/// Owns the Watch-mode web views: ad blocking, navigation rules, popup blocking, PiP, and
 /// messages from the page script.
+///
+/// Usually there's one web view. When a playing video is dragged down, its page is *parked*:
+/// it stays alive behind the scenes (so the video keeps playing in PiP) while a fresh page
+/// shows YouTube home in front. Restoring from PiP brings the parked page back; closing the
+/// PiP window throws it away.
 @MainActor
 final class WatchModel: NSObject, ObservableObject {
     static let home = URL(string: "https://m.youtube.com/")!
+
+    /// The page on screen.
+    @Published private(set) var webView: WKWebView
+    /// The page whose video is floating in PiP after a drag-down, if any.
+    @Published private(set) var parkedWebView: WKWebView?
 
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
@@ -15,21 +25,21 @@ final class WatchModel: NSObject, ObservableObject {
     @Published private(set) var rulesActive = false
     /// A non-YouTube link the user tapped; shown in a Safari sheet instead of leaving the app's YouTube view.
     @Published var externalURL: URL?
-    /// Video state reported by the page (drives the PiP button and auto-PiP).
+    /// Video state of the on-screen page (drives the PiP button and auto-PiP).
     @Published private(set) var hasVideo = false
     @Published private(set) var videoPlaying = false
+    /// True while any video (on-screen or parked) is in PiP.
     @Published private(set) var inPiP = false
     /// Short message to flash on screen (e.g. "Start a video first").
     @Published var notice: String?
 
-    /// Set when PiP was started automatically on leaving the app, so it can be undone on return.
-    private var autoStartedPiP = false
-
     /// Called when a video starts playing (used to pause music).
     var onVideoPlay: (() -> Void)?
 
-    let webView: WKWebView
-    private let refreshControl = UIRefreshControl()
+    /// Set when PiP was started automatically on leaving the app, so it can be undone on return.
+    private var autoStartedPiP = false
+    private let configuration: WKWebViewConfiguration
+    private var bindings = Set<AnyCancellable>()
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -44,25 +54,12 @@ final class WatchModel: NSObject, ObservableObject {
         content.addUserScript(WKUserScript(source: AdBlocker.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         config.userContentController = content
 
-        webView = WKWebView(frame: .zero, configuration: config)
-        webView.allowsBackForwardNavigationGestures = true
-        webView.isOpaque = false
-        webView.backgroundColor = .black
-        webView.scrollView.backgroundColor = .black
+        configuration = config
+        webView = Self.makeWebView(config)
         super.init()
 
         content.add(ScriptMessageProxy(self), name: "vela")
-        webView.navigationDelegate = self
-        webView.uiDelegate = self
-
-        refreshControl.tintColor = .white
-        refreshControl.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
-        webView.scrollView.refreshControl = refreshControl
-
-        webView.publisher(for: \.canGoBack).receive(on: RunLoop.main).assign(to: &$canGoBack)
-        webView.publisher(for: \.canGoForward).receive(on: RunLoop.main).assign(to: &$canGoForward)
-        webView.publisher(for: \.isLoading).receive(on: RunLoop.main).assign(to: &$isLoading)
-        webView.publisher(for: \.estimatedProgress).receive(on: RunLoop.main).assign(to: &$progress)
+        attach(webView)
 
         // Load YouTube only once the network rules are in place, so the first page is filtered too.
         AdBlocker.loadRules { [weak self] list in
@@ -73,6 +70,43 @@ final class WatchModel: NSObject, ObservableObject {
             }
             self.webView.load(URLRequest(url: Self.home))
         }
+    }
+
+    private static func makeWebView(_ configuration: WKWebViewConfiguration) -> WKWebView {
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.allowsBackForwardNavigationGestures = true
+        view.isOpaque = false
+        view.backgroundColor = .black
+        view.scrollView.backgroundColor = .black
+        view.overrideUserInterfaceStyle = .dark
+        let refresh = UIRefreshControl()
+        refresh.tintColor = .white
+        view.scrollView.refreshControl = refresh
+        return view
+    }
+
+    /// Makes `view` the on-screen page: delegates, pull-to-refresh, and toolbar state follow it.
+    private func attach(_ view: WKWebView) {
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        view.scrollView.refreshControl?.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
+
+        bindings.removeAll()
+        view.publisher(for: \.canGoBack).sink { [weak self] value in
+            Task { @MainActor in self?.canGoBack = value }
+        }.store(in: &bindings)
+        view.publisher(for: \.canGoForward).sink { [weak self] value in
+            Task { @MainActor in self?.canGoForward = value }
+        }.store(in: &bindings)
+        view.publisher(for: \.isLoading).sink { [weak self] value in
+            Task { @MainActor in self?.isLoading = value }
+        }.store(in: &bindings)
+        view.publisher(for: \.estimatedProgress).sink { [weak self] value in
+            Task { @MainActor in self?.progress = value }
+        }.store(in: &bindings)
+
+        hasVideo = false
+        videoPlaying = false
     }
 
     // MARK: - Toolbar actions
@@ -86,18 +120,29 @@ final class WatchModel: NSObject, ObservableObject {
     }
 
     func pauseVideo() {
-        webView.evaluateJavaScript("document.querySelectorAll('video').forEach(v => v.pause())", completionHandler: nil)
+        for view in [webView, parkedWebView].compactMap({ $0 }) {
+            pauseAll(in: view)
+        }
+    }
+
+    private func pauseAll(in view: WKWebView) {
+        view.evaluateJavaScript("document.querySelectorAll('video').forEach(v => v.pause()); 0", completionHandler: nil)
     }
 
     @objc private func pulledToRefresh() {
         webView.reload()
-        refreshControl.endRefreshing()
+        webView.scrollView.refreshControl?.endRefreshing()
     }
 
     // MARK: - Picture in Picture
 
     func togglePiP() {
-        runPiP("toggle") { [weak self] result in
+        if let parked = parkedWebView {
+            // Leaving PiP from the parked page brings it back on screen (see parkedLeftPiP).
+            runPiP("exit", in: parked) { _ in }
+            return
+        }
+        runPiP("toggle", in: webView) { [weak self] result in
             switch result {
             case "no-video": self?.flash("Start a video first")
             case "unsupported", "error": self?.flash("Picture in Picture isn't available for this video")
@@ -106,10 +151,30 @@ final class WatchModel: NSObject, ObservableObject {
         }
     }
 
+    /// Drag-down on a playing video: float it in PiP and show YouTube home in a fresh page.
+    func minimizeToPiP() {
+        guard parkedWebView == nil else { return }
+        let videoPage = webView
+        runPiP("enter", in: videoPage) { [weak self] result in
+            guard let self else { return }
+            guard result == "pip" else {
+                if result != "no-video" { self.flash("Picture in Picture isn't available for this video") }
+                return
+            }
+            self.autoStartedPiP = false
+            self.parkedWebView = videoPage
+            self.inPiP = true
+            let fresh = Self.makeWebView(self.configuration)
+            self.webView = fresh
+            self.attach(fresh)
+            fresh.load(URLRequest(url: Self.home))
+        }
+    }
+
     /// The app is about to leave the screen: float the playing video so it keeps going.
     func appWillResign() {
-        guard videoPlaying, !inPiP else { return }
-        runPiP("enter") { [weak self] result in
+        guard parkedWebView == nil, videoPlaying, !inPiP else { return }
+        runPiP("enter", in: webView) { [weak self] result in
             if result == "pip" { self?.autoStartedPiP = true }
         }
     }
@@ -118,15 +183,51 @@ final class WatchModel: NSObject, ObservableObject {
     func appDidBecomeActive() {
         guard autoStartedPiP else { return }
         autoStartedPiP = false
-        runPiP("exit") { _ in }
+        runPiP("exit", in: webView) { _ in }
     }
 
-    private func runPiP(_ mode: String, completion: @escaping @MainActor (String) -> Void) {
+    private func runPiP(_ mode: String, in view: WKWebView, completion: @escaping @MainActor (String) -> Void) {
         // evaluateJavaScript counts as a user gesture, which WebKit requires for PiP.
-        webView.evaluateJavaScript("(window.__velaPiP ? window.__velaPiP('\(mode)') : 'no-video')") { result, _ in
+        view.evaluateJavaScript("(window.__velaPiP ? window.__velaPiP('\(mode)') : 'no-video')") { result, _ in
             let text = result as? String ?? "error"
             Task { @MainActor in completion(text) }
         }
+    }
+
+    /// The parked video left PiP: the restore button (still playing) brings its page back;
+    /// the close button (paused) discards it. Wait a moment so the pause has registered.
+    private func parkedLeftPiP() {
+        guard let parked = parkedWebView else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            parked.evaluateJavaScript("(window.__velaVideoState ? window.__velaVideoState() : 'none')") { result, _ in
+                let state = result as? String ?? "none"
+                Task { @MainActor in
+                    guard let self, self.parkedWebView === parked else { return }
+                    if state == "playing" { self.restoreParked() } else { self.discardParked() }
+                }
+            }
+        }
+    }
+
+    private func restoreParked() {
+        guard let parked = parkedWebView else { return }
+        let browsing = webView
+        parkedWebView = nil
+        inPiP = false
+        pauseAll(in: browsing)
+        browsing.stopLoading()
+        webView = parked
+        attach(parked)
+        hasVideo = true
+        videoPlaying = true
+    }
+
+    private func discardParked() {
+        guard let parked = parkedWebView else { return }
+        pauseAll(in: parked)
+        parkedWebView = nil
+        inPiP = false
     }
 
     private func flash(_ text: String) {
@@ -137,18 +238,39 @@ final class WatchModel: NSObject, ObservableObject {
         }
     }
 
-    fileprivate func handle(_ body: Any) {
+    // MARK: - Messages from the page script
+
+    fileprivate func handle(_ body: Any, from source: WKWebView?) {
         guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
+        let fromParked = source != nil && source === parkedWebView
+        let fromScreen = source == nil || source === webView
+
         switch type {
         case "adSkipped":
             adsSkipped += 1
+
         case "videoPlay":
+            guard fromScreen else { return }
+            // Starting something new replaces the floating video.
+            if parkedWebView != nil { discardParked() }
             onVideoPlay?()
+
         case "videoState":
+            let pip = message["pip"] as? Bool ?? false
+            if fromParked {
+                if !pip { parkedLeftPiP() }
+                return
+            }
+            guard fromScreen else { return }
             hasVideo = message["present"] as? Bool ?? false
             videoPlaying = message["playing"] as? Bool ?? false
-            inPiP = message["pip"] as? Bool ?? false
-            if !inPiP { autoStartedPiP = false }
+            if parkedWebView == nil { inPiP = pip }
+            if !pip { autoStartedPiP = false }
+
+        case "dragDown":
+            guard fromScreen else { return }
+            minimizeToPiP()
+
         default:
             break
         }
@@ -207,6 +329,6 @@ private final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        model?.handle(message.body)
+        model?.handle(message.body, from: message.webView)
     }
 }

@@ -123,9 +123,6 @@ struct TrackRow: View {
 /// A list of tracks: tap plays the list from that song; long-press and swipe give the usual actions.
 /// Put it inside a `List`. Row ids are their offsets, which is what multi-select hands back.
 struct TrackRows: View {
-    @EnvironmentObject private var player: PlayerController
-    @EnvironmentObject private var library: MusicLibrary
-    @EnvironmentObject private var ui: MusicUIState
     let tracks: [Track]
     var numbered = false
     /// When set (playlists), rows can be removed / reordered instead of offering "Add to Playlist" on swipe.
@@ -136,50 +133,77 @@ struct TrackRows: View {
 
     var body: some View {
         ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
-            if selecting {
-                TrackRow(track: track, number: numbered ? (track.trackNumber ?? i + 1) : nil)
-            } else {
-                row(track, at: i)
-            }
+            TrackItem(
+                track: track,
+                playList: tracks,
+                index: i,
+                number: numbered ? (track.trackNumber ?? i + 1) : nil,
+                onRemove: removeAction(at: i),
+                selecting: selecting
+            )
         }
         .onDelete(perform: selecting ? nil : onRemove)
         .onMove(perform: onMove)
     }
 
-    private func row(_ track: Track, at i: Int) -> some View {
-        Button {
-            player.play(tracks, startAt: i)
-        } label: {
-            TrackRow(track: track, number: numbered ? (track.trackNumber ?? i + 1) : nil)
-        }
-        .buttonStyle(.plain)
-        .contextMenu { menu(for: track, at: i) }
-        .swipeActions(edge: .leading) {
-            Button { player.playNext([track]) } label: {
-                Label("Play Next", systemImage: "text.insert")
+    private func removeAction(at i: Int) -> (() -> Void)? {
+        guard let onRemove else { return nil }
+        return { onRemove(IndexSet(integer: i)) }
+    }
+}
+
+/// One song row: tap plays `playList` from `index`; swipe and long-press give the usual actions.
+/// In Select mode it's a plain row the List can check off.
+struct TrackItem: View {
+    @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var library: MusicLibrary
+    @EnvironmentObject private var ui: MusicUIState
+    let track: Track
+    let playList: [Track]
+    let index: Int
+    var number: Int? = nil
+    /// Set inside playlists: offers "Remove" instead of "Add to Playlist" on swipe.
+    var onRemove: (() -> Void)? = nil
+    var selecting = false
+
+    var body: some View {
+        if selecting {
+            TrackRow(track: track, number: number)
+        } else {
+            Button {
+                player.play(playList, startAt: index)
+            } label: {
+                TrackRow(track: track, number: number)
             }
-            .tint(.listenAccent)
-            Button { library.toggleLike([track.id]) } label: {
-                Label(track.isLiked ? "Unlike" : "Like", systemImage: track.isLiked ? "heart.slash" : "heart.fill")
+            .buttonStyle(.plain)
+            .contextMenu { menu }
+            .swipeActions(edge: .leading) {
+                Button { player.playNext([track]) } label: {
+                    Label("Play Next", systemImage: "text.insert")
+                }
+                .tint(.listenAccent)
+                Button { library.toggleLike([track.id]) } label: {
+                    Label(track.isLiked ? "Unlike" : "Like", systemImage: track.isLiked ? "heart.slash" : "heart.fill")
+                }
+                .tint(.watchAccent)
             }
-            .tint(.watchAccent)
-        }
-        .swipeActions(edge: .trailing) {
-            if let onRemove {
-                Button(role: .destructive) { onRemove(IndexSet(integer: i)) } label: {
-                    Label("Remove", systemImage: "minus.circle")
+            .swipeActions(edge: .trailing) {
+                if let onRemove {
+                    Button(role: .destructive) { onRemove() } label: {
+                        Label("Remove", systemImage: "minus.circle")
+                    }
+                } else {
+                    Button { ui.addToPlaylist = TrackSelection(tracks: [track]) } label: {
+                        Label("Playlist", systemImage: "text.badge.plus")
+                    }
+                    .tint(.indigo)
                 }
-            } else {
-                Button { ui.addToPlaylist = TrackSelection(tracks: [track]) } label: {
-                    Label("Playlist", systemImage: "text.badge.plus")
-                }
-                .tint(.indigo)
             }
         }
     }
 
     @ViewBuilder
-    private func menu(for track: Track, at i: Int) -> some View {
+    private var menu: some View {
         Button { library.toggleLike([track.id]) } label: {
             Label(track.isLiked ? "Unlike" : "Like", systemImage: track.isLiked ? "heart.slash" : "heart")
         }
@@ -196,7 +220,7 @@ struct TrackRows: View {
             Label("Edit Info…", systemImage: "pencil")
         }
         if let onRemove {
-            Button(role: .destructive) { onRemove(IndexSet(integer: i)) } label: {
+            Button(role: .destructive) { onRemove() } label: {
                 Label("Remove from Playlist", systemImage: "minus.circle")
             }
         }

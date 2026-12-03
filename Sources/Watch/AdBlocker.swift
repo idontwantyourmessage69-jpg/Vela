@@ -168,6 +168,26 @@ enum AdBlocker {
       document.addEventListener('visibilitychange', (e) => e.stopImmediatePropagation(), true);
       document.addEventListener('webkitvisibilitychange', (e) => e.stopImmediatePropagation(), true);
 
+      // ---- Never ask "Are you still watching?" ----
+      // YouTube decides from the time of your last interaction (window._lact): always report "just now".
+      try {
+        Object.defineProperty(window, '_lact', { configurable: true, get: () => Date.now(), set: () => {} });
+      } catch (e) {}
+
+      // ---- Recovery after locking the phone: clear stuck PiP / full-screen states ----
+      window.__velaRecover = () => {
+        try {
+          document.querySelectorAll('video').forEach((v) => {
+            if (v.webkitPresentationMode && v.webkitPresentationMode !== 'inline' && v.webkitSetPresentationMode) {
+              v.webkitSetPresentationMode('inline');
+            }
+          });
+          if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
+          if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        } catch (e) {}
+        return 0;
+      };
+
       // ---- 3. CSS: hide promo cards and nag popups ----
       const addStyle = () => {
         if (document.getElementById('vela-style')) return;
@@ -216,9 +236,16 @@ enum AdBlocker {
           mutedByUs = false;
         }
 
-        // Dismiss "Are you still watching?" style prompts and resume.
-        const dialogButton = document.querySelector('ytm-confirm-dialog-renderer button, yt-confirm-dialog-renderer #confirm-button');
-        if (dialogButton && /yes|continue|still/i.test(dialogButton.textContent || '')) dialogButton.click();
+        // If an "Are you still watching? / Video paused" prompt appears anyway: answer it and resume.
+        const dialogs = document.querySelectorAll('ytm-confirm-dialog-renderer, yt-confirm-dialog-renderer, ytm-dialog, tp-yt-paper-dialog, [role="dialog"]');
+        dialogs.forEach((dialog) => {
+          if (!/still watching|still there|continue watching|video paused/i.test(dialog.textContent || '')) return;
+          const buttons = Array.from(dialog.querySelectorAll('button, [role="button"]'));
+          const yes = buttons.find((b) => /^\s*(yes|continue|keep watching|play)/i.test(b.textContent || ''));
+          if (yes) yes.click();
+          const v = document.querySelector('video');
+          if (v && v.paused && !v.ended) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+        });
       };
       setInterval(tick, 250);
 

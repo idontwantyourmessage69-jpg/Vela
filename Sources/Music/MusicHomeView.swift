@@ -127,20 +127,29 @@ struct TrackListScreen<Header: View>: View {
     /// Set for playlists: enables remove, reorder and "Move to…".
     var playlistID: UUID? = nil
     var footer: String? = nil
+    /// Songs tab: show these album groups / loose songs instead of a flat list.
+    /// `tracks` must then be the visible songs in display order (what Select works on).
+    var groups: [SongGroup]? = nil
+    var expandedAlbums: Binding<Set<String>>? = nil
     @State private var selecting = false
     @State private var selection = Set<Int>()
+    @State private var lastTrackIDs: [UUID] = []
     @ViewBuilder let header: Header
 
     var body: some View {
         List(selection: $selection) {
             if !selecting { header }
-            TrackRows(
-                tracks: tracks,
-                numbered: numbered,
-                onRemove: removeAction,
-                onMove: selecting ? moveAction : nil,
-                selecting: selecting
-            )
+            if let groups {
+                GroupedSongRows(groups: groups, visible: tracks, expanded: expandedAlbums, selecting: selecting)
+            } else {
+                TrackRows(
+                    tracks: tracks,
+                    numbered: numbered,
+                    onRemove: removeAction,
+                    onMove: selecting ? moveAction : nil,
+                    selecting: selecting
+                )
+            }
             if let footer, !selecting {
                 Text(footer)
                     .font(.footnote)
@@ -166,8 +175,12 @@ struct TrackListScreen<Header: View>: View {
                 .disabled(tracks.isEmpty && !selecting)
             }
         }
-        .onChange(of: tracks.map(\.id)) { _ in
-            selection.removeAll()
+        .onAppear { lastTrackIDs = tracks.map(\.id) }
+        .onChange(of: tracks.map(\.id)) { newIDs in
+            // Keep the same songs checked when the list changes (e.g. an album is expanded mid-selection).
+            let chosen = Set(selection.compactMap { lastTrackIDs.indices.contains($0) ? lastTrackIDs[$0] : nil })
+            selection = Set(newIDs.indices.filter { chosen.contains(newIDs[$0]) })
+            lastTrackIDs = newIDs
         }
         .onChange(of: selecting) { isOn in
             ui.isSelecting = isOn
@@ -308,6 +321,7 @@ struct SongsView: View {
     @State private var search = ""
     @State private var sort: SongSort = .title
     @State private var importing = false
+    @State private var expandedAlbums = Set<String>()
 
     enum SongSort: String, CaseIterable, Identifiable {
         case title = "Title"
@@ -321,10 +335,11 @@ struct SongsView: View {
             if library.tracks.isEmpty {
                 EmptyLibraryView(isScanning: library.isScanning, onImport: { importing = true }, onFindOnYouTube: { ui.searchYouTube?("") })
             } else {
-                let tracks = shown
-                TrackListScreen(tracks: tracks, footer: "\(library.tracks.count) songs") {
+                let layout = makeLayout()
+                TrackListScreen(tracks: layout.visible, footer: "\(library.tracks.count) songs",
+                                groups: layout.groups, expandedAlbums: $expandedAlbums) {
                     if search.isEmpty {
-                        PlayShuffleHeader(tracks: tracks)
+                        PlayShuffleHeader(tracks: allSorted)
                     } else {
                         SearchYouTubeRow(query: search)
                     }
@@ -353,24 +368,170 @@ struct SongsView: View {
         }
     }
 
-    private var shown: [Track] {
-        let matching = library.tracks.filter {
-            search.isEmpty
-                || $0.title.localizedCaseInsensitiveContains(search)
-                || $0.artist.localizedCaseInsensitiveContains(search)
-                || $0.album.localizedCaseInsensitiveContains(search)
+    /// Albums (2+ songs) become collapsible groups; everything else is listed as single songs.
+    /// While searching: matching albums (as groups), then every matching song on its own.
+    private func makeLayout() -> (groups: [SongGroup], visible: [Track]) {
+        let albums = library.albums.filter { $0.tracks.count >= 2 }
+        let albumGroups = albums.map { SongGroup(id: "album:" + $0.id, album: $0, tracks: $0.tracks) }
+        var items: [SongGroup]
+
+        if search.isEmpty {
+            let inAlbums = Set(albums.flatMap { $0.tracks.map(\.id) })
+            let singles = library.tracks
+                .filter { !inAlbums.contains($0.id) }
+                .map { SongGroup(id: "song:" + $0.id.uuidString, album: nil, tracks: [$0]) }
+            items = (albumGroups + singles).sorted(by: order)
+        } else {
+            let query = search
+            let matchingAlbums = albumGroups.filter {
+                $0.album!.name.localizedCaseInsensitiveContains(query) || $0.album!.artist.localizedCaseInsensitiveContains(query)
+            }
+            let matchingSongs = library.tracks
+                .filter {
+                    $0.title.localizedCaseInsensitiveContains(query)
+                        || $0.artist.localizedCaseInsensitiveContains(query)
+                        || $0.album.localizedCaseInsensitiveContains(query)
+                }
+                .map { SongGroup(id: "song:" + $0.id.uuidString, album: nil, tracks: [$0]) }
+            items = matchingAlbums.sorted(by: order) + matchingSongs.sorted(by: order)
         }
+
+        // The visible songs, in display order: what tapping plays through and what Select works on.
+        var visible: [Track] = []
+        for i in items.indices {
+            items[i].firstOffset = visible.count
+            if items[i].album == nil || expandedAlbums.contains(items[i].id) {
+                visible.append(contentsOf: items[i].tracks)
+            }
+        }
+        return (items, visible)
+    }
+
+    private func order(_ a: SongGroup, _ b: SongGroup) -> Bool {
         switch sort {
         case .title:
-            return matching.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            return a.sortTitle.localizedCaseInsensitiveCompare(b.sortTitle) == .orderedAscending
         case .artist:
-            return matching.sorted {
+            return (a.sortArtist.lowercased(), a.sortTitle.lowercased()) < (b.sortArtist.lowercased(), b.sortTitle.lowercased())
+        case .recent:
+            return a.latestAdded > b.latestAdded
+        }
+    }
+
+    /// Every song in the current sort order (for the Play / Shuffle buttons at the top).
+    private var allSorted: [Track] {
+        let tracks = library.tracks
+        switch sort {
+        case .title:
+            return tracks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .artist:
+            return tracks.sorted {
                 ($0.artist.lowercased(), $0.album.lowercased(), $0.trackNumber ?? 0, $0.title)
                     < ($1.artist.lowercased(), $1.album.lowercased(), $1.trackNumber ?? 0, $1.title)
             }
         case .recent:
-            return matching.sorted { $0.dateAdded > $1.dateAdded }
+            return tracks.sorted { $0.dateAdded > $1.dateAdded }
         }
+    }
+}
+
+/// One entry on the Songs tab: an album (collapsible) or a single song.
+struct SongGroup: Identifiable {
+    struct Entry: Identifiable {
+        let id: Int        // position among the visible songs (the multi-select id)
+        let local: Int     // position within the group
+        let track: Track
+    }
+
+    let id: String
+    let album: Album?
+    let tracks: [Track]
+    var firstOffset = 0
+
+    var entries: [Entry] {
+        tracks.enumerated().map { Entry(id: firstOffset + $0.offset, local: $0.offset, track: $0.element) }
+    }
+    var sortTitle: String { album?.name ?? tracks.first?.title ?? "" }
+    var sortArtist: String { album?.artist ?? tracks.first?.artist ?? "" }
+    var latestAdded: Date { tracks.map(\.dateAdded).max() ?? .distantPast }
+}
+
+/// Renders Songs-tab groups: album rows that expand to their songs, and single songs.
+struct GroupedSongRows: View {
+    let groups: [SongGroup]
+    /// The visible songs in display order (single songs play on through this list).
+    let visible: [Track]
+    let expanded: Binding<Set<String>>?
+    var selecting: Bool
+
+    var body: some View {
+        ForEach(groups) { group in
+            if let album = group.album {
+                let open = expanded?.wrappedValue.contains(group.id) ?? false
+                AlbumGroupRow(album: album, isExpanded: open, selecting: selecting) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        if open { expanded?.wrappedValue.remove(group.id) } else { expanded?.wrappedValue.insert(group.id) }
+                    }
+                }
+                if open {
+                    ForEach(group.entries) { entry in
+                        TrackItem(track: entry.track, playList: group.tracks, index: entry.local,
+                                  number: entry.track.trackNumber ?? entry.local + 1, selecting: selecting)
+                            .padding(.leading, 14)
+                            .tag(entry.id)
+                    }
+                }
+            } else if let entry = group.entries.first {
+                TrackItem(track: entry.track, playList: visible, index: entry.id, selecting: selecting)
+                    .tag(entry.id)
+            }
+        }
+    }
+}
+
+/// An album on the Songs tab: tap to expand; ▶︎ plays it in order, ⤨ shuffles it.
+struct AlbumGroupRow: View {
+    @EnvironmentObject private var player: PlayerController
+    let album: Album
+    let isExpanded: Bool
+    var selecting = false
+    let onToggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), size: 46, corner: 6)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.name)
+                    .lineLimit(1)
+                Text("\(album.artist) \u{00B7} \(album.tracks.count) songs")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            if !selecting {
+                quickButton("play.fill", label: "Play album") { player.play(album.tracks, startAt: 0, shuffled: false) }
+                quickButton("shuffle", label: "Shuffle album") { player.play(album.tracks, shuffled: true) }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onToggle() }
+    }
+
+    private func quickButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.listenAccent)
+                .frame(width: 34, height: 34)
+                .background(Color(white: 0.16), in: Circle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
     }
 }
 

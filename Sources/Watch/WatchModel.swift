@@ -41,6 +41,11 @@ final class WatchModel: NSObject, ObservableObject {
 
     /// Set when PiP was started automatically on leaving the app, so it can be undone on return.
     private var autoStartedPiP = false
+    /// Auto-PiP waiting to see whether the app is going home or the screen is locking.
+    private var pendingAutoPiP: Task<Void, Never>?
+    /// Set after a screen lock with a video playing; the page is checked for stuck PiP / full screen on return.
+    private var needsRecovery = false
+    private var lockObserver: NSObjectProtocol?
     /// When the current parked page was set aside (to tell a user's ✕ from PiP failing to stick).
     private var parkedAt = Date.distantPast
     private let configuration: WKWebViewConfiguration
@@ -66,6 +71,11 @@ final class WatchModel: NSObject, ObservableObject {
 
         content.add(ScriptMessageProxy(self), name: "vela")
         attach(webView)
+
+        LockMonitor.start()
+        lockObserver = NotificationCenter.default.addObserver(forName: LockMonitor.didLock, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.deviceLocked() }
+        }
 
         // Load YouTube only once the network rules are in place, so the first page is filtered too.
         AdBlocker.loadRules { [weak self] list in
@@ -183,18 +193,47 @@ final class WatchModel: NSObject, ObservableObject {
     }
 
     /// The app is about to leave the screen: float the playing video so it keeps going.
+    /// Waits a moment first: if the screen is being *locked* (not swiped home), PiP isn't allowed
+    /// and attempting it can leave the page stuck, so it's skipped.
     func appWillResign() {
         guard parkedWebView == nil, videoPlaying, !inPiP else { return }
-        runPiP("enter", in: webView) { [weak self] result in
-            if result == "pip" { self?.autoStartedPiP = true }
+        pendingAutoPiP?.cancel()
+        pendingAutoPiP = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard let self, !Task.isCancelled else { return }
+            if LockMonitor.lockedRecently {
+                self.needsRecovery = true
+                return
+            }
+            self.runPiP("enter", in: self.webView) { [weak self] result in
+                if result == "pip" { self?.autoStartedPiP = true }
+            }
         }
     }
 
-    /// Back in the app: if PiP was started automatically, put the video back in the page.
+    /// The screen locked: cancel any pending auto-PiP and undo one that already started.
+    private func deviceLocked() {
+        pendingAutoPiP?.cancel()
+        pendingAutoPiP = nil
+        if autoStartedPiP || videoPlaying {
+            needsRecovery = true
+            recoverPage()
+        }
+    }
+
+    /// Back in the app: put an auto-started PiP back in the page, and clear any stuck PiP /
+    /// full-screen state left over from locking the phone.
     func appDidBecomeActive() {
-        guard autoStartedPiP else { return }
+        pendingAutoPiP?.cancel()
+        pendingAutoPiP = nil
+        guard autoStartedPiP || needsRecovery else { return }
         autoStartedPiP = false
-        runPiP("exit", in: webView) { _ in }
+        needsRecovery = false
+        recoverPage()
+    }
+
+    private func recoverPage() {
+        webView.evaluateJavaScript("(window.__velaRecover ? window.__velaRecover() : 0)", completionHandler: nil)
     }
 
     private func runPiP(_ mode: String, in view: WKWebView, completion: @escaping @MainActor (String) -> Void) {
@@ -311,6 +350,11 @@ final class WatchModel: NSObject, ObservableObject {
 }
 
 extension WatchModel: WKNavigationDelegate {
+    /// iOS can kill a page's process while the app is in the background; reload instead of showing a dead page.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .cancel }
         let scheme = url.scheme?.lowercased() ?? ""

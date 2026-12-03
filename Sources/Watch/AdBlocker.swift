@@ -211,8 +211,12 @@ enum AdBlocker {
       setInterval(tick, 250);
 
       // ---- Tell the app when a video starts, so music pauses ----
+      // The home feed autoplays muted previews; the app ignores those (they mustn't pause music or end PiP).
       document.addEventListener('play', (e) => {
-        if (e.target && e.target.tagName === 'VIDEO' && !inAd) post({ type: 'videoPlay' });
+        const v = e.target;
+        if (!v || v.tagName !== 'VIDEO' || inAd) return;
+        const path = location.pathname;
+        post({ type: 'videoPlay', muted: !!v.muted, main: path.startsWith('/watch') || path.startsWith('/shorts') });
       }, true);
 
       // ---- Picture in Picture ----

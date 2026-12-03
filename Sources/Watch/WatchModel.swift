@@ -38,6 +38,8 @@ final class WatchModel: NSObject, ObservableObject {
 
     /// Set when PiP was started automatically on leaving the app, so it can be undone on return.
     private var autoStartedPiP = false
+    /// When the current parked page was set aside (to tell a user's ✕ from PiP failing to stick).
+    private var parkedAt = Date.distantPast
     private let configuration: WKWebViewConfiguration
     private var bindings = Set<AnyCancellable>()
 
@@ -163,6 +165,7 @@ final class WatchModel: NSObject, ObservableObject {
             }
             self.autoStartedPiP = false
             self.parkedWebView = videoPage
+            self.parkedAt = Date()
             self.inPiP = true
             let fresh = Self.makeWebView(self.configuration)
             self.webView = fresh
@@ -198,6 +201,13 @@ final class WatchModel: NSObject, ObservableObject {
     /// the close button (paused) discards it. Wait a moment so the pause has registered.
     private func parkedLeftPiP() {
         guard let parked = parkedWebView else { return }
+        // PiP ending within a couple of seconds wasn't the user closing it; never lose the video.
+        if Date().timeIntervalSince(parkedAt) < 2.5 {
+            restoreParked()
+            webView.evaluateJavaScript("(() => { const v = document.querySelector('video'); if (v) v.play(); return 0; })()", completionHandler: nil)
+            flash("Picture in Picture was interrupted")
+            return
+        }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             parked.evaluateJavaScript("(window.__velaVideoState ? window.__velaVideoState() : 'none')") { result, _ in
@@ -251,6 +261,10 @@ final class WatchModel: NSObject, ObservableObject {
 
         case "videoPlay":
             guard fromScreen else { return }
+            // Muted previews in the feed don't count; only a real video you opened does.
+            let muted = message["muted"] as? Bool ?? false
+            let mainVideo = message["main"] as? Bool ?? true
+            guard !muted, mainVideo else { return }
             // Starting something new replaces the floating video.
             if parkedWebView != nil { discardParked() }
             onVideoPlay?()

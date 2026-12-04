@@ -352,6 +352,7 @@ struct StatsView: View {
     @State private var offset = 0
     @State private var showMoreTop = false
     @State private var confirmClear = false
+    @State private var showRecap = false
 
     var body: some View {
         let range = StatsCalendar.range(period, offset: offset)
@@ -363,6 +364,7 @@ struct StatsView: View {
 
         ScrollView {
             VStack(spacing: 16) {
+                header(range, report: report)
                 periodPicker
                 navigator(range)
 
@@ -382,9 +384,16 @@ struct StatsView: View {
                 libraryCard
             }
             .padding(16)
-            .padding(.bottom, 8)
+            // Room to scroll the last card clear of the mini player.
+            .padding(.bottom, 96)
         }
+        .navigationBarTitleDisplayMode(.inline)
         .onChange(of: period) { _ in offset = 0 }
+        .fullScreenCover(isPresented: $showRecap) {
+            RecapView(range: StatsCalendar.range(period, offset: offset),
+                      previousRange: period == .all ? nil : StatsCalendar.range(period, offset: offset - 1),
+                      period: period, source: source)
+        }
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
@@ -404,6 +413,34 @@ struct StatsView: View {
             Button("Clear History", role: .destructive) { history.clearAll() }
         } message: {
             Text("Your songs stay; only the play counts and listening times behind these stats are deleted.")
+        }
+    }
+
+    // MARK: Title + Recap
+
+    private func header(_ range: StatsRange, report: StatsReport) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("Stats")
+                .font(.largeTitle.bold())
+            Button { showRecap = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                    Text("Recap")
+                }
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    LinearGradient(colors: [.watchAccent, .listenAccent], startPoint: .leading, endPoint: .trailing),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(report.isEmpty)
+            .opacity(report.isEmpty ? 0.4 : 1)
+            .accessibilityLabel("Play your \(range.label) recap")
+            Spacer()
         }
     }
 
@@ -741,13 +778,20 @@ struct BucketChart: View {
                     Rectangle()
                         .fill(Color.clear)
                         .contentShape(Rectangle())
+                        // Tap a bar to read it (tap it again to clear). A quick swipe still scrolls the page.
+                        .onTapGesture(coordinateSpace: .local) { location in
+                            let label = label(at: location, proxy: proxy, geo: geo)
+                            selected = (label == selected) ? nil : label
+                        }
+                        // Or touch and hold, then slide along the bars.
                         .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { drag in
-                                    let origin = geo[proxy.plotAreaFrame].origin
-                                    selected = proxy.value(atX: drag.location.x - origin.x, as: String.self)
+                            LongPressGesture(minimumDuration: 0.3)
+                                .sequenced(before: DragGesture(minimumDistance: 0))
+                                .onChanged { value in
+                                    if case .second(true, let drag?) = value {
+                                        selected = label(at: drag.location, proxy: proxy, geo: geo)
+                                    }
                                 }
-                                .onEnded { _ in selected = nil }
                         )
                 }
             }
@@ -757,9 +801,14 @@ struct BucketChart: View {
 
     private var readout: String {
         guard let selected, let bucket = buckets.first(where: { $0.label == selected }) else {
-            return "Touch the chart for details"
+            return "Tap a bar, or touch and hold to slide"
         }
         return "\(bucket.label): \(StatsFormat.minutes(bucket.minutes))"
+    }
+
+    private func label(at location: CGPoint, proxy: ChartProxy, geo: GeometryProxy) -> String? {
+        let origin = geo[proxy.plotAreaFrame].origin
+        return proxy.value(atX: location.x - origin.x, as: String.self)
     }
 }
 

@@ -40,7 +40,8 @@ struct MusicHomeView: View {
             MusicTab(title: "Playlists") { PlaylistsView() }
                 .tabItem { Label("Playlists", systemImage: "music.note.list") }
                 .tag(ListenTab.playlists)
-            MusicTab(title: "Stats") { StatsView() }
+            // Stats draws its own title (with the Recap play button beside it).
+            MusicTab(title: "") { StatsView() }
                 .tabItem { Label("Stats", systemImage: "chart.bar.xaxis") }
                 .tag(ListenTab.stats)
         }
@@ -658,6 +659,7 @@ struct AlbumsView: View {
                 }
             }
             .padding(16)
+            .padding(.bottom, 80)   // clear of the mini player at the bottom
         }
     }
 }

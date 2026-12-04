@@ -303,20 +303,29 @@ struct MiniPlayerBar: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
+                Button { player.previous() } label: {
+                    Image(systemName: "backward.fill")
+                        .font(.title3)
+                        .frame(width: 36, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Previous")
                 Button { player.togglePlayPause() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title3)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 36, height: 40)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Button { player.next() } label: {
                     Image(systemName: "forward.fill")
                         .font(.title3)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 36, height: 40)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Next")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

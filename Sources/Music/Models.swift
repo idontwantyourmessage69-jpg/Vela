@@ -19,6 +19,8 @@ struct Track: Identifiable, Codable, Hashable {
     var year: Int?
     /// The automatic details lookup has already looked at this song (so it isn't asked again).
     var detailsChecked: Bool?
+    /// Volume levelling gain for this song, in dB (measured once).
+    var levelGainDB: Double?
 
     var isLiked: Bool { likedAt != nil }
     var isStream: Bool { remoteVideoID != nil }

@@ -352,7 +352,8 @@ struct StatsView: View {
     @State private var offset = 0
     @State private var showMoreTop = false
     @State private var confirmClear = false
-    @State private var showRecap = false
+    @State private var recap: RecapRequest?
+    @AppStorage("monthlyReminder") private var monthlyReminder = false
 
     var body: some View {
         let range = StatsCalendar.range(period, offset: offset)
@@ -365,6 +366,8 @@ struct StatsView: View {
         ScrollView {
             VStack(spacing: 16) {
                 header(range, report: report)
+                RecapBanners { recap = $0 }
+                GoalCard()
                 periodPicker
                 navigator(range)
 
@@ -381,6 +384,7 @@ struct StatsView: View {
                     whenYouListen(report)
                     highlights(report)
                 }
+                AchievementsCard()
                 libraryCard
             }
             .padding(16)
@@ -389,16 +393,27 @@ struct StatsView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: period) { _ in offset = 0 }
-        .fullScreenCover(isPresented: $showRecap) {
-            RecapView(range: StatsCalendar.range(period, offset: offset),
-                      previousRange: period == .all ? nil : StatsCalendar.range(period, offset: offset - 1),
-                      period: period, source: source)
+        .fullScreenCover(item: $recap) { request in
+            RecapView(range: request.range, previousRange: request.previousRange,
+                      period: request.period, source: request.source)
         }
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     Picker("Songs", selection: $source) {
                         ForEach(StatsSource.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Divider()
+                    Button {
+                        if monthlyReminder {
+                            RecapReminder.disable()
+                            monthlyReminder = false
+                        } else {
+                            Task { monthlyReminder = await RecapReminder.enable() }
+                        }
+                    } label: {
+                        Label(monthlyReminder ? "Monthly Recap Reminder: On" : "Monthly Recap Reminder: Off",
+                              systemImage: monthlyReminder ? "bell.fill" : "bell.slash")
                     }
                     Divider()
                     Button(role: .destructive) { confirmClear = true } label: {
@@ -422,7 +437,11 @@ struct StatsView: View {
         HStack(alignment: .center, spacing: 12) {
             Text("Stats")
                 .font(.largeTitle.bold())
-            Button { showRecap = true } label: {
+            Button {
+                recap = RecapRequest(range: range,
+                                     previousRange: period == .all ? nil : StatsCalendar.range(period, offset: offset - 1),
+                                     period: period, source: source)
+            } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "play.fill")
                     Text("Recap")

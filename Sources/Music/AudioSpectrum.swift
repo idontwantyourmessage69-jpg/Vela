@@ -46,13 +46,15 @@ final class AudioSpectrum {
 
     // MARK: - Attaching to a player item
 
-    /// Builds an audio mix that routes `track` through the tap. Returns nil if the tap can't be created.
-    func makeAudioMix(for track: AVAssetTrack) -> AVAudioMix? {
+    /// Builds an audio mix that routes `track` through the tap, and returns the song's own tap handle
+    /// (its levelling gain can be adjusted later). The newest tap becomes the one the visualizer follows.
+    func makeAudioMix(for track: AVAssetTrack, gain: Float = 1) -> (mix: AVAudioMix, handle: AudioTapHandle)? {
+        let handle = AudioTapHandle(owner: self, gain: gain)
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()),
+            clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(handle).toOpaque()),
             init: tapInit,
-            finalize: nil,
+            finalize: tapFinalize,
             prepare: tapPrepare,
             unprepare: nil,
             process: tapProcess
@@ -60,13 +62,46 @@ final class AudioSpectrum {
         var tapRef: Unmanaged<MTAudioProcessingTap>?
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapRef)
         // Create returns +1; the audio mix parameters keep their own reference.
-        guard status == noErr, let tap = tapRef?.takeRetainedValue() else { return nil }
+        guard status == noErr, let tap = tapRef?.takeRetainedValue() else {
+            Unmanaged.passUnretained(handle).release()
+            return nil
+        }
 
         let parameters = AVMutableAudioMixInputParameters(track: track)
         parameters.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
         mix.inputParameters = [parameters]
-        return mix
+        return (mix, handle)
+    }
+
+    /// Makes `handle`'s song the one the visualizer follows (call when it becomes the current song).
+    func makePrimary(_ handle: AudioTapHandle) {
+        primary = handle
+    }
+
+    /// The tap the visualizer follows (the newest song, e.g. the incoming one during a crossfade).
+    fileprivate weak var primary: AudioTapHandle?
+
+    // MARK: - Equalizer settings (read on the audio thread)
+
+    /// 60 Hz, 230 Hz, 910 Hz, 3.6 kHz, 14 kHz.
+    static let eqFrequencies: [Double] = [60, 230, 910, 3_600, 14_000]
+    private var eqGains: [Float] = [0, 0, 0, 0, 0]
+    private var eqEnabled = false
+    private var eqVersion = 0
+
+    func setEqualizer(enabled: Bool, gains: [Float]) {
+        lock.lock()
+        eqEnabled = enabled
+        eqGains = Array((gains + [0, 0, 0, 0, 0]).prefix(5))
+        eqVersion += 1
+        lock.unlock()
+    }
+
+    fileprivate func eqSnapshot() -> (enabled: Bool, gains: [Float], version: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (eqEnabled, eqGains, eqVersion)
     }
 
     // MARK: - Analysis (audio thread)
@@ -127,28 +162,137 @@ final class AudioSpectrum {
     }
 }
 
-// MARK: - C callbacks (no captures allowed; the AudioSpectrum travels in the tap's storage)
+// MARK: - Per-song processing
+
+/// One song's tap: its equalizer filter state and levelling gain. Two can run at once during a crossfade.
+final class AudioTapHandle {
+    fileprivate unowned let owner: AudioSpectrum
+    /// Volume levelling multiplier for this song (written from the main thread, read on the audio thread).
+    var gain: Float
+    fileprivate var sampleRate: Double = 44_100
+
+    private var eqSetup: vDSP_biquad_Setup?
+    private var builtVersion = -1
+    private var delays: [[Float]] = []
+
+    fileprivate init(owner: AudioSpectrum, gain: Float) {
+        self.owner = owner
+        self.gain = gain
+    }
+
+    deinit {
+        if let eqSetup { vDSP_biquad_DestroySetup(eqSetup) }
+    }
+
+    fileprivate func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
+        let buffers = UnsafeMutableAudioBufferListPointer(list)
+        let eq = owner.eqSnapshot()
+        if eq.enabled && eq.version != builtVersion {
+            rebuildEqualizer(gains: eq.gains)
+            builtVersion = eq.version
+        }
+        let level = gain
+
+        for (index, buffer) in buffers.enumerated() {
+            guard let data = buffer.mData else { continue }
+            let channels = max(1, Int(buffer.mNumberChannels))
+            let count = min(frames * channels, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
+            guard count > 0 else { continue }
+            let samples = data.assumingMemoryBound(to: Float.self)
+
+            // Equalizer (one channel per buffer; interleaved audio is left as is).
+            if eq.enabled, channels == 1, let eqSetup {
+                while delays.count <= index { delays.append([Float](repeating: 0, count: 2 * 5 + 2)) }
+                delays[index].withUnsafeMutableBufferPointer { delay in
+                    vDSP_biquad(eqSetup, delay.baseAddress!, samples, 1, samples, 1, vDSP_Length(count))
+                }
+            }
+            // Volume levelling.
+            if abs(level - 1) > 0.01 {
+                var g = level
+                vDSP_vsmul(samples, 1, &g, samples, 1, vDSP_Length(count))
+            }
+            // Keep boosted audio from distorting.
+            if eq.enabled || level > 1 {
+                var low: Float = -1
+                var high: Float = 1
+                vDSP_vclip(samples, 1, &low, &high, samples, 1, vDSP_Length(count))
+            }
+        }
+
+        // Only the newest song feeds the visualizer.
+        if owner.primary === self, let first = buffers.first, let data = first.mData {
+            let channels = max(1, Int(first.mNumberChannels))
+            let available = Int(first.mDataByteSize) / MemoryLayout<Float>.size / channels
+            owner.sampleRate = Float(sampleRate)
+            owner.analyze(data.assumingMemoryBound(to: Float.self), frames: min(frames, available), stride: channels)
+        }
+    }
+
+    /// Five filters in a row (low shelf, three peaks, high shelf), from the Audio EQ Cookbook.
+    private func rebuildEqualizer(gains: [Float]) {
+        if let eqSetup { vDSP_biquad_DestroySetup(eqSetup) }
+        var coefficients: [Double] = []
+        let nyquistSafe = sampleRate * 0.45
+        for (i, frequency) in AudioSpectrum.eqFrequencies.enumerated() {
+            let f = min(frequency, nyquistSafe)
+            let a = pow(10, Double(gains[i]) / 40)
+            let w0 = 2 * Double.pi * f / sampleRate
+            let cosW = cos(w0)
+            let sinW = sin(w0)
+            var b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0
+            if i == 0 || i == 4 {
+                let alpha = sinW / 2 * sqrt(2)
+                let rootA = sqrt(a)
+                if i == 0 { // low shelf
+                    b0 = a * ((a + 1) - (a - 1) * cosW + 2 * rootA * alpha)
+                    b1 = 2 * a * ((a - 1) - (a + 1) * cosW)
+                    b2 = a * ((a + 1) - (a - 1) * cosW - 2 * rootA * alpha)
+                    a0 = (a + 1) + (a - 1) * cosW + 2 * rootA * alpha
+                    a1 = -2 * ((a - 1) + (a + 1) * cosW)
+                    a2 = (a + 1) + (a - 1) * cosW - 2 * rootA * alpha
+                } else { // high shelf
+                    b0 = a * ((a + 1) + (a - 1) * cosW + 2 * rootA * alpha)
+                    b1 = -2 * a * ((a - 1) + (a + 1) * cosW)
+                    b2 = a * ((a + 1) + (a - 1) * cosW - 2 * rootA * alpha)
+                    a0 = (a + 1) - (a - 1) * cosW + 2 * rootA * alpha
+                    a1 = 2 * ((a - 1) - (a + 1) * cosW)
+                    a2 = (a + 1) - (a - 1) * cosW - 2 * rootA * alpha
+                }
+            } else { // peak, Q = 1
+                let alpha = sinW / 2
+                b0 = 1 + alpha * a
+                b1 = -2 * cosW
+                b2 = 1 - alpha * a
+                a0 = 1 + alpha / a
+                a1 = -2 * cosW
+                a2 = 1 - alpha / a
+            }
+            coefficients += [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+        }
+        eqSetup = coefficients.withUnsafeBufferPointer { vDSP_biquad_CreateSetup($0.baseAddress!, 5) }
+        for i in delays.indices { delays[i] = [Float](repeating: 0, count: 2 * 5 + 2) }
+    }
+}
+
+// MARK: - C callbacks (no captures allowed; the song's tap handle travels in the tap's storage)
 
 private let tapInit: MTAudioProcessingTapInitCallback = { _, clientInfo, tapStorageOut in
     tapStorageOut.pointee = clientInfo
 }
 
+private let tapFinalize: MTAudioProcessingTapFinalizeCallback = { tap in
+    Unmanaged<AudioTapHandle>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
+}
+
 private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format in
-    let spectrum = Unmanaged<AudioSpectrum>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
-    spectrum.sampleRate = Float(format.pointee.mSampleRate)
+    let handle = Unmanaged<AudioTapHandle>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    handle.sampleRate = format.pointee.mSampleRate
 }
 
 private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
     let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut)
     guard status == noErr else { return }
-
-    let spectrum = Unmanaged<AudioSpectrum>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
-    let buffers = UnsafeMutableAudioBufferListPointer(bufferListInOut)
-    guard let first = buffers.first, let data = first.mData else { return }
-
-    // Use the first channel. Non-interleaved: one channel per buffer. Interleaved: step over the others.
-    let channels = max(1, Int(first.mNumberChannels))
-    let available = Int(first.mDataByteSize) / MemoryLayout<Float>.size / channels
-    let frames = min(Int(numberFramesOut.pointee), available)
-    spectrum.analyze(data.assumingMemoryBound(to: Float.self), frames: frames, stride: channels)
+    let handle = Unmanaged<AudioTapHandle>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    handle.process(bufferListInOut, frames: Int(numberFramesOut.pointee))
 }

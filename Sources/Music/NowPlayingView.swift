@@ -13,6 +13,7 @@ struct NowPlayingView: View {
     @State private var editTarget: TrackSelection?
     @State private var artistTarget: ArtistRef?
     @State private var infoTarget: Track?
+    @State private var showEqualizer = false
 
     var body: some View {
         Group {
@@ -48,6 +49,17 @@ struct NowPlayingView: View {
         }
         .sheet(item: $infoTarget) { track in
             SongInfoSheet(track: track)
+        }
+        .sheet(isPresented: $showEqualizer) {
+            NavigationStack {
+                EqualizerView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showEqualizer = false }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -130,6 +142,7 @@ struct NowPlayingView: View {
             HStack {
                 AirPlayButton()
                     .frame(width: 44, height: 44)
+                sleepButton
                 Spacer()
                 Button {
                     withAnimation(.easeInOut(duration: 0.25)) {
@@ -193,6 +206,9 @@ struct NowPlayingView: View {
                 Button { artistTarget = ArtistRef(name: track.artist) } label: {
                     Label("Go to Artist", systemImage: "music.mic")
                 }
+                Button { showEqualizer = true } label: {
+                    Label("Equalizer…", systemImage: "slider.vertical.3")
+                }
                 Picker("Artwork", selection: $artMode) {
                     ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
                 }
@@ -210,6 +226,37 @@ struct NowPlayingView: View {
         }
         .foregroundStyle(.primary)
         .padding(.top, 10)
+    }
+
+    /// Moon button: sleep timer options; shows the time left while one is running.
+    private var sleepButton: some View {
+        Menu {
+            Section("Sleep Timer") {
+                ForEach([5, 10, 15, 30, 45, 60, 90], id: \.self) { minutes in
+                    Button("\(minutes) minutes") { player.setSleepTimer(.minutes(minutes)) }
+                }
+                Button("End of This Song") { player.setSleepTimer(.endOfSong) }
+                if player.sleepTimer != .off {
+                    Button("Turn Off", role: .destructive) { player.setSleepTimer(.off) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: player.sleepTimer == .off ? "moon.zzz" : "moon.zzz.fill")
+                    .font(.title3)
+                if let end = player.sleepEnd {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(TimeFormat.clock(max(0, end.timeIntervalSince(context.date))))
+                            .font(.caption.monospacedDigit())
+                    }
+                } else if player.sleepTimer == .endOfSong {
+                    Text("End of song").font(.caption)
+                }
+            }
+            .foregroundStyle(player.sleepTimer == .off ? Color.secondary : Color.listenAccent)
+            .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("Sleep timer")
     }
 
     private var scrubber: some View {

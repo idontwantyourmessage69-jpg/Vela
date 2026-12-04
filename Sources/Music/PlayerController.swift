@@ -45,7 +45,15 @@ final class PlayerController: ObservableObject {
     }
 
     private let library: MusicLibrary
-    private let player = AVPlayer()
+    /// The player for the current song. Swapped for a fresh one at each crossfade.
+    private var player = AVPlayer()
+    /// The previous song's player while it fades out during a crossfade.
+    private var fadingOut: AVPlayer?
+    private var crossfading = false
+    /// Next song's item, prepared a few seconds early so it starts without a gap.
+    private var preloaded: (index: Int, trackID: UUID, item: AVPlayerItem)?
+    /// Each item's audio tap (equalizer state and levelling gain).
+    private var tapHandles: [ObjectIdentifier: AudioTapHandle] = [:]
     /// The queue in its original order, restored when shuffle is turned off.
     private var unshuffled: [Track] = []
     private var timeObserver: Any?
@@ -153,6 +161,7 @@ final class PlayerController: ObservableObject {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         observePlayer()
         configureRemoteCommands()
+        applyEqualizer()
         restoreSession()
     }
 
@@ -166,6 +175,7 @@ final class PlayerController: ObservableObject {
     /// Plays `tracks` from `start`. `shuffled`: true = shuffle, false = in order, nil = keep the current shuffle setting.
     func play(_ tracks: [Track], startAt start: Int = 0, shuffled: Bool? = nil) {
         guard !tracks.isEmpty else { return }
+        finishFadeOut()
         unshuffled = tracks
         if let shuffled { shuffleOn = shuffled }
 
@@ -195,6 +205,48 @@ final class PlayerController: ObservableObject {
         unshuffled.append(contentsOf: tracks)
     }
 
+    // MARK: - Sleep timer
+
+    enum SleepTimer: Equatable {
+        case off
+        case minutes(Int)
+        case endOfSong
+    }
+
+    @Published private(set) var sleepTimer: SleepTimer = .off
+    @Published private(set) var sleepEnd: Date?
+
+    func setSleepTimer(_ timer: SleepTimer) {
+        sleepTimer = timer
+        if case .minutes(let minutes) = timer {
+            sleepEnd = Date().addingTimeInterval(Double(minutes) * 60)
+        } else {
+            sleepEnd = nil
+        }
+    }
+
+    /// Checked twice a second while playing.
+    private func checkSleepTimer() {
+        guard let end = sleepEnd, Date() >= end else { return }
+        setSleepTimer(.off)
+        fadeOutAndPause()
+    }
+
+    /// Lowers the volume over a few seconds, then pauses (and restores the volume for next time).
+    private func fadeOutAndPause(seconds: Double = 4) {
+        let target = player
+        Task { @MainActor in
+            let steps = 20
+            let start = target.volume
+            for step in 1...steps {
+                try? await Task.sleep(nanoseconds: UInt64(seconds / Double(steps) * 1_000_000_000))
+                target.volume = start * Float(steps - step) / Float(steps)
+            }
+            self.pause()
+            target.volume = start
+        }
+    }
+
     // MARK: - Transport
 
     func togglePlayPause() {
@@ -213,15 +265,18 @@ final class PlayerController: ObservableObject {
 
     func pause() {
         player.pause()
+        finishFadeOut()
         saveSession()
     }
 
     func next() {
+        finishFadeOut()
         advance(automatic: false)
     }
 
     func previous() {
         guard let i = index else { return }
+        finishFadeOut()
         // Like every music app: first press restarts the song, second goes back.
         if currentTime > 3 {
             seek(to: 0)
@@ -244,6 +299,7 @@ final class PlayerController: ObservableObject {
 
     func jump(to i: Int) {
         guard queue.indices.contains(i) else { return }
+        finishFadeOut()
         load(i, autoplay: true)
     }
 
@@ -319,6 +375,8 @@ final class PlayerController: ObservableObject {
 
     func stop() {
         commitSession()
+        finishFadeOut()
+        preloaded = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         queue = []
@@ -400,7 +458,13 @@ final class PlayerController: ObservableObject {
             return
         }
 
-        start(AVPlayerItem(url: library.fileURL(for: track)), autoplay: autoplay, tap: true)
+        if let ready = preloaded, ready.index == i, ready.trackID == track.id {
+            preloaded = nil
+            start(ready.item, autoplay: autoplay, tap: false)
+        } else {
+            preloaded = nil
+            start(AVPlayerItem(url: library.fileURL(for: track)), autoplay: autoplay, tap: true)
+        }
     }
 
     /// `cachedVideoID`: set when playing a cached stream file, so a broken file is thrown away.
@@ -425,7 +489,15 @@ final class PlayerController: ObservableObject {
             }
         }
         player.replaceCurrentItem(with: item)
-        if tap { attachSpectrumTap(to: item) }
+        if let track = current {
+            if tap {
+                attachSpectrumTap(to: item, track: track, makeCurrent: true)
+            } else if let handle = tapHandles[ObjectIdentifier(item)] {
+                spectrum.makePrimary(handle)
+            }
+            ensureLevelMeasured(track, item: item)
+        }
+        pruneTapHandles()
         if autoplay {
             try? AVAudioSession.sharedInstance().setActive(true)
             player.play()
@@ -433,20 +505,155 @@ final class PlayerController: ObservableObject {
         updateNowPlaying()
     }
 
-    /// Feeds the item's audio to the visualizer. If it fails, the visualizer just idles.
-    private func attachSpectrumTap(to item: AVPlayerItem) {
+    /// Routes the item's audio through the tap: equalizer, volume levelling, and the visualizer feed.
+    /// If it fails, the song still plays (without those).
+    private func attachSpectrumTap(to item: AVPlayerItem, track: Track, makeCurrent: Bool) {
         let spectrum = self.spectrum
+        let gain = levelGain(for: track)
         Task {
             guard let audioTrack = try? await item.asset.loadTracks(withMediaType: .audio).first,
-                  let mix = spectrum.makeAudioMix(for: audioTrack) else { return }
-            await MainActor.run { item.audioMix = mix }
+                  let made = spectrum.makeAudioMix(for: audioTrack, gain: gain) else { return }
+            await MainActor.run {
+                item.audioMix = made.mix
+                self.tapHandles[ObjectIdentifier(item)] = made.handle
+                if makeCurrent || self.player.currentItem === item { spectrum.makePrimary(made.handle) }
+            }
         }
+    }
+
+    private func pruneTapHandles() {
+        var keep = Set<ObjectIdentifier>()
+        if let item = player.currentItem { keep.insert(ObjectIdentifier(item)) }
+        if let item = fadingOut?.currentItem { keep.insert(ObjectIdentifier(item)) }
+        if let item = preloaded?.item { keep.insert(ObjectIdentifier(item)) }
+        tapHandles = tapHandles.filter { keep.contains($0.key) }
+    }
+
+    // MARK: - Volume levelling and equalizer
+
+    static var levelingEnabled: Bool { UserDefaults.standard.object(forKey: "volumeLeveling") as? Bool ?? true }
+
+    private func levelGain(for track: Track) -> Float {
+        guard Self.levelingEnabled, let db = (library.track(track.id) ?? track).levelGainDB else { return 1 }
+        return Float(pow(10, db / 20))
+    }
+
+    /// Measures a song's loudness the first time it plays, then applies the gain.
+    private func ensureLevelMeasured(_ track: Track, item: AVPlayerItem) {
+        let latest = library.track(track.id) ?? track
+        guard Self.levelingEnabled, latest.levelGainDB == nil, !latest.isStream else { return }
+        let url = library.fileURL(for: latest)
+        Task.detached(priority: .utility) { [weak self] in
+            guard let db = await Loudness.measureGainDB(url) else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.library.setLevelGain(db, for: latest.id)
+                self.tapHandles[ObjectIdentifier(item)]?.gain = Float(pow(10, db / 20))
+            }
+        }
+    }
+
+    /// Call after the levelling switch changes.
+    func applyLevelingSetting() {
+        for (key, handle) in tapHandles {
+            let item = [player.currentItem, fadingOut?.currentItem, preloaded?.item].compactMap { $0 }.first { ObjectIdentifier($0) == key }
+            guard item != nil else { continue }
+            if let track = current, item === player.currentItem {
+                handle.gain = levelGain(for: track)
+            } else if !Self.levelingEnabled {
+                handle.gain = 1
+            }
+        }
+    }
+
+    /// Reads the saved equalizer settings and applies them.
+    func applyEqualizer() {
+        let defaults = UserDefaults.standard
+        let gains = (defaults.string(forKey: "eqGains") ?? "0,0,0,0,0")
+            .split(separator: ",").map { Float($0) ?? 0 }
+        spectrum.setEqualizer(enabled: defaults.bool(forKey: "eqEnabled"), gains: gains)
+    }
+
+    // MARK: - Crossfade and gapless
+
+    static var crossfadeSeconds: Double { Double(UserDefaults.standard.integer(forKey: "crossfadeSeconds")) }
+
+    /// The song that would play next on its own, if any.
+    private var naturalNextIndex: Int? {
+        guard let i = index, repeatMode != .one, sleepTimer != .endOfSong else { return nil }
+        if i + 1 < queue.count { return i + 1 }
+        return repeatMode == .all && !queue.isEmpty ? 0 : nil
+    }
+
+    /// Called twice a second while playing: pre-load the next song, or start the crossfade into it.
+    private func checkTransition() {
+        guard isPlaying, !crossfading, duration > 0, let next = naturalNextIndex, queue.indices.contains(next) else { return }
+        let nextTrack = queue[next]
+        guard !nextTrack.isStream else { return }   // streams need fetching first
+        let remaining = duration - currentTime
+        let fade = Self.crossfadeSeconds
+
+        if fade > 0 {
+            if remaining <= fade && remaining > 0.3 { startCrossfade(to: next, seconds: min(fade, remaining)) }
+        } else if remaining <= 8, preloaded?.index != next {
+            let item = AVPlayerItem(url: library.fileURL(for: nextTrack))
+            item.preferredForwardBufferDuration = 2
+            preloaded = (next, nextTrack.id, item)
+            attachSpectrumTap(to: item, track: nextTrack, makeCurrent: false)
+        }
+    }
+
+    /// The next song starts on a fresh player while the current one fades out.
+    private func startCrossfade(to next: Int, seconds: Double) {
+        crossfading = true
+        let outgoing = player
+        let incoming = AVPlayer()
+        incoming.volume = 0
+
+        detachObservers(from: outgoing)
+        player = incoming
+        attachObservers(to: incoming)
+        fadingOut = outgoing
+
+        endedNaturally = true
+        load(next, autoplay: true)
+
+        Task { @MainActor [weak self] in
+            let steps = max(10, Int(seconds * 20))
+            for step in 1...steps {
+                try? await Task.sleep(nanoseconds: UInt64(seconds / Double(steps) * 1_000_000_000))
+                let progress = Float(step) / Float(steps)
+                incoming.volume = progress
+                if self?.fadingOut === outgoing { outgoing.volume = 1 - progress }
+            }
+            guard let self else { return }
+            if self.fadingOut === outgoing { self.finishFadeOut() }
+            self.crossfading = false
+        }
+    }
+
+    /// Stops the fading-out player right away (end of a crossfade, or the user paused / skipped).
+    private func finishFadeOut() {
+        guard let outgoing = fadingOut else { return }
+        fadingOut = nil
+        outgoing.pause()
+        outgoing.replaceCurrentItem(with: nil)
+        player.volume = 1
+        pruneTapHandles()
     }
 
     private func advance(automatic: Bool) {
         guard let i = index else { return }
         // A song that reached its end was listened to, not skipped.
         if automatic { endedNaturally = true }
+        // Sleep timer set to "end of this song": stop here.
+        if automatic && sleepTimer == .endOfSong {
+            setSleepTimer(.off)
+            if let track = current { beginSession(track) }
+            player.pause()
+            seek(to: 0)
+            return
+        }
         if automatic && repeatMode == .one {
             // Each repeat counts as its own listen.
             if let track = current { beginSession(track) }
@@ -465,12 +672,27 @@ final class PlayerController: ObservableObject {
     }
 
     private func observePlayer() {
-        timeObserver = player.addPeriodicTimeObserver(
+        attachObservers(to: player)
+        observeNotifications()
+    }
+
+    private func detachObservers(from target: AVPlayer) {
+        if let timeObserver { target.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        statusObservation = nil
+    }
+
+    private func attachObservers(to target: AVPlayer) {
+        timeObserver = target.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
             guard let self else { return }
             self.tickSession()
+            if self.isPlaying {
+                self.checkSleepTimer()
+                self.checkTransition()
+            }
             if !self.isScrubbing {
                 self.currentTime = time.seconds.isFinite ? time.seconds : 0
             }
@@ -481,15 +703,17 @@ final class PlayerController: ObservableObject {
             }
         }
 
-        statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            let playing = player.timeControlStatus != .paused
+        statusObservation = target.observe(\.timeControlStatus, options: [.new]) { [weak self] observed, _ in
+            let playing = observed.timeControlStatus != .paused
             DispatchQueue.main.async {
-                guard let self, self.isPlaying != playing else { return }
+                guard let self, self.player === observed, self.isPlaying != playing else { return }
                 self.isPlaying = playing
                 self.updateNowPlaying()
             }
         }
+    }
 
+    private func observeNotifications() {
         let center = NotificationCenter.default
         notificationTokens.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
             guard let self, let item = note.object as? AVPlayerItem, item === self.player.currentItem else { return }

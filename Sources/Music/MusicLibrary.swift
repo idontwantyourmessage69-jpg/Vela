@@ -191,6 +191,13 @@ final class MusicLibrary: ObservableObject {
         return updated
     }
 
+    /// Stores a song's measured volume-levelling gain.
+    func setLevelGain(_ db: Double, for id: UUID) {
+        guard let i = tracks.firstIndex(where: { $0.id == id }) else { return }
+        tracks[i].levelGainDB = db
+        save()
+    }
+
     /// Downloads cover art and makes it the song's artwork.
     @MainActor
     func setArtwork(from url: URL, for id: UUID) async {

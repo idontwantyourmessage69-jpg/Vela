@@ -150,6 +150,8 @@ struct ListenSettingsSheet: View {
                     }
                 }
 
+                PlaybackSettingsSection()
+
                 Section {
                     Toggle("Fill In Details Automatically", isOn: $autoDetails)
                     Button {
@@ -804,6 +806,15 @@ struct PlaylistsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                }
+            }
+
+            // Smart playlists: built from your library and listening, always up to date.
+            ForEach(SmartPlaylist.allCases) { kind in
+                NavigationLink {
+                    SmartPlaylistView(kind: kind)
+                } label: {
+                    SmartPlaylistRow(kind: kind)
                 }
             }
 

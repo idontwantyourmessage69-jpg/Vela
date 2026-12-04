@@ -8,6 +8,12 @@ $themes = [ordered]@{
     'Forest' = @(@(70, 205, 120), @(30, 175, 195))
     'Gold'   = @(@(255, 196, 70), @(255, 125, 45))
     'Mono'   = @(@(235, 235, 235), @(150, 150, 165))
+    'Aurora'   = @(@(80, 230, 160),  @(150, 95, 255))
+    'Cherry'   = @(@(255, 125, 175), @(235, 45, 85))
+    'Midnight' = @(@(95, 155, 255),  @(125, 90, 255))
+    'Lava'     = @(@(255, 110, 40),  @(215, 30, 60))
+    'Lavender' = @(@(205, 170, 255), @(255, 140, 205))
+    'Mint'     = @(@(140, 245, 205), @(40, 200, 175))
 }
 $assets = (Resolve-Path (Join-Path $PSScriptRoot '..\Resources\Assets.xcassets')).Path
 $script = Join-Path $PSScriptRoot 'make-icon.ps1'

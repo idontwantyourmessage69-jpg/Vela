@@ -111,7 +111,7 @@ enum Haptics {
 
 /// Colour themes: Watch's and Listen's accent colours, plus the matching app icon.
 enum AppTheme: String, CaseIterable, Identifiable {
-    case vela, ocean, sunset, forest, gold, mono
+    case vela, ocean, sunset, forest, gold, mono, aurora, cherry, midnight, lava, lavender, mint
 
     var id: String { rawValue }
 
@@ -123,6 +123,12 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .forest: return "Forest"
         case .gold: return "Gold"
         case .mono: return "Mono"
+        case .aurora: return "Aurora"
+        case .cherry: return "Cherry"
+        case .midnight: return "Midnight"
+        case .lava: return "Lava"
+        case .lavender: return "Lavender"
+        case .mint: return "Mint"
         }
     }
 
@@ -135,6 +141,12 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .forest: return (70, 205, 120)
         case .gold: return (255, 196, 70)
         case .mono: return (235, 235, 235)
+        case .aurora: return (80, 230, 160)
+        case .cherry: return (255, 125, 175)
+        case .midnight: return (95, 155, 255)
+        case .lava: return (255, 110, 40)
+        case .lavender: return (205, 170, 255)
+        case .mint: return (140, 245, 205)
         }
     }
 
@@ -146,6 +158,12 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .forest: return (30, 175, 195)
         case .gold: return (255, 125, 45)
         case .mono: return (150, 150, 165)
+        case .aurora: return (150, 95, 255)
+        case .cherry: return (235, 45, 85)
+        case .midnight: return (125, 90, 255)
+        case .lava: return (215, 30, 60)
+        case .lavender: return (255, 140, 205)
+        case .mint: return (40, 200, 175)
         }
     }
 

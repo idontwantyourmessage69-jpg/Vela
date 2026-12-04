@@ -51,6 +51,19 @@ final class ListeningHistory: ObservableObject {
         save()
     }
 
+    /// Moves play history from removed duplicate songs onto the copy that was kept.
+    func reassign(from ids: Set<UUID>, to keptID: UUID) {
+        var changed = false
+        events = events.map { event in
+            guard ids.contains(event.trackID) else { return event }
+            changed = true
+            return PlayEvent(id: event.id, trackID: keptID, start: event.start, seconds: event.seconds,
+                             trackDuration: event.trackDuration, skipped: event.skipped, title: event.title,
+                             artist: event.artist, album: event.album, fromYouTube: event.fromYouTube)
+        }
+        if changed { save() }
+    }
+
     func clearAll() {
         events = []
         save()

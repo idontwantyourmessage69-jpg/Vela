@@ -180,9 +180,29 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
 }
 
+/// Optional "mood" colours: the accents follow the colour of the song playing (its visualizer hue).
+enum MoodTheme {
+    /// Hue of the current song (0–1), set by the player; nil when nothing is loaded.
+    static var hue: Double?
+
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: "moodTheme") }
+
+    static var listen: Color? {
+        guard enabled, let hue else { return nil }
+        return Color(hue: hue, saturation: 0.6, brightness: 1)
+    }
+
+    static var watch: Color? {
+        guard enabled, let hue else { return nil }
+        var shifted = hue + 0.07
+        shifted -= floor(shifted)
+        return Color(hue: shifted, saturation: 0.78, brightness: 0.97)
+    }
+}
+
 extension Color {
-    static var listenAccent: Color { AppTheme.current.listen }
-    static var watchAccent: Color { AppTheme.current.watch }
+    static var listenAccent: Color { MoodTheme.listen ?? AppTheme.current.listen }
+    static var watchAccent: Color { MoodTheme.watch ?? AppTheme.current.watch }
 }
 
 enum TimeFormat {

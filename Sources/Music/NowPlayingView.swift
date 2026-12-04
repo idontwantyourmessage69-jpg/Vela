@@ -14,6 +14,7 @@ struct NowPlayingView: View {
     @State private var artistTarget: ArtistRef?
     @State private var infoTarget: Track?
     @State private var showEqualizer = false
+    @AppStorage("beatHaptics") private var beatHaptics = false
 
     var body: some View {
         Group {
@@ -143,6 +144,19 @@ struct NowPlayingView: View {
                 AirPlayButton()
                     .frame(width: 44, height: 44)
                 sleepButton
+                if BeatHaptics.isSupported {
+                    Button {
+                        beatHaptics.toggle()
+                        player.setBeatHaptics(beatHaptics)
+                        Haptics.tap()
+                    } label: {
+                        Image(systemName: beatHaptics ? "iphone.radiowaves.left.and.right" : "iphone")
+                            .font(.title3)
+                            .foregroundStyle(beatHaptics ? Color.listenAccent : Color.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(beatHaptics ? "Turn off beat haptics" : "Turn on beat haptics")
+                }
                 Spacer()
                 Button {
                     withAnimation(.easeInOut(duration: 0.25)) {

@@ -32,6 +32,13 @@ final class PlayerController: ObservableObject {
 
     /// Live frequency bands for the visualizer.
     let spectrum = AudioSpectrum()
+    /// Phone taps in time with the bass (toggle in Now Playing).
+    let beatHaptics = BeatHaptics()
+
+    func setBeatHaptics(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "beatHaptics")
+        beatHaptics.setEnabled(on, player: self)
+    }
 
     var current: Track? {
         guard let i = index, queue.indices.contains(i) else { return nil }
@@ -163,6 +170,7 @@ final class PlayerController: ObservableObject {
         configureRemoteCommands()
         applyEqualizer()
         restoreSession()
+        beatHaptics.setEnabled(UserDefaults.standard.bool(forKey: "beatHaptics"), player: self)
     }
 
     deinit {
@@ -377,6 +385,7 @@ final class PlayerController: ObservableObject {
         commitSession()
         finishFadeOut()
         preloaded = nil
+        MoodTheme.hue = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         queue = []
@@ -396,6 +405,8 @@ final class PlayerController: ObservableObject {
         index = i
         let track = queue[i]
         beginSession(library.track(track.id) ?? track)
+        // Mood colours follow the song's visualizer colour.
+        MoodTheme.hue = VisualizerPalette(seed: ArtSeed.of(track.id)).hue
         let token = UUID()
         loadToken = token
         currentTime = 0

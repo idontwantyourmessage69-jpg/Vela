@@ -5,6 +5,7 @@ import UIKit
 struct ThemeSection: View {
     @AppStorage("theme") private var theme: AppTheme = .vela
     @AppStorage("iconFollowsTheme") private var iconFollowsTheme = true
+    @AppStorage("moodTheme") private var moodTheme = false
     @State private var iconError: String?
 
     var body: some View {
@@ -40,10 +41,11 @@ struct ThemeSection: View {
                 .onChange(of: iconFollowsTheme) { on in
                     if on { setIcon(theme) }
                 }
+            Toggle("Colours Follow the Song", isOn: $moodTheme)
         } header: {
             Text("Theme")
         } footer: {
-            Text(iconError ?? "Changes Vela's accent colours everywhere. The app icon switches too (iOS shows a short notice when it does).")
+            Text(iconError ?? "Changes Vela's accent colours everywhere. The app icon switches too (iOS shows a short notice when it does). \u{201C}Colours Follow the Song\u{201D} tints Vela with each song's own visualizer colour while it plays, and falls back to the theme when nothing is loaded.")
         }
     }
 

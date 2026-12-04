@@ -155,6 +155,16 @@ struct ListenSettingsSheet: View {
                 PlaybackSettingsSection()
 
                 Section {
+                    NavigationLink {
+                        CleanUpView()
+                    } label: {
+                        Label("Clean Up Library", systemImage: "sparkles.rectangle.stack")
+                    }
+                } footer: {
+                    Text("Find duplicate songs, songs missing details, and very short files.")
+                }
+
+                Section {
                     Toggle("Fill In Details Automatically", isOn: $autoDetails)
                     Button {
                         Task {

@@ -191,6 +191,51 @@ final class MusicLibrary: ObservableObject {
         return updated
     }
 
+    // MARK: - Clean up
+
+    /// Songs that look like the same recording saved more than once: same title and artist
+    /// (ignoring case, brackets and "feat."), similar length; or the same YouTube video.
+    var duplicateGroups: [[Track]] {
+        var groups: [[Track]] = []
+        let byName = Dictionary(grouping: tracks) {
+            MetadataLookup.normalize($0.title) + "|" + MetadataLookup.normalize($0.artist)
+        }
+        for (_, group) in byName where group.count > 1 {
+            // Split by length so a live version and the studio version aren't lumped together.
+            var remaining = group.sorted { $0.duration < $1.duration }
+            while let first = remaining.first {
+                let match = remaining.filter { abs($0.duration - first.duration) <= 4 || $0.duration == 0 || first.duration == 0 }
+                if match.count > 1 { groups.append(match.sorted { $0.dateAdded < $1.dateAdded }) }
+                remaining.removeAll { candidate in match.contains { $0.id == candidate.id } }
+            }
+        }
+        // Same YouTube video saved twice under different names.
+        let byVideo = Dictionary(grouping: tracks.compactMap { track -> (String, Track)? in
+            if let id = track.remoteVideoID { return (id, track) }
+            let stem = ((track.fileName as NSString).lastPathComponent as NSString).deletingPathExtension
+            return Self.parseShortcutName(stem).map { ($0.videoID, track) }
+        }, by: { $0.0 })
+        for (_, pairs) in byVideo where pairs.count > 1 {
+            let group = pairs.map { $0.1 }
+            let alreadyListed = groups.contains { existing in group.allSatisfy { t in existing.contains { $0.id == t.id } } }
+            if !alreadyListed { groups.append(group.sorted { $0.dateAdded < $1.dateAdded }) }
+        }
+        return groups.sorted { $0[0].title.localizedCaseInsensitiveCompare($1[0].title) == .orderedAscending }
+    }
+
+    /// Keeps one copy: the others' likes and playlist places move to it, then they're deleted.
+    func mergeDuplicates(keep keptID: UUID, remove ids: Set<UUID>) {
+        let removedIDs = ids.subtracting([keptID])
+        guard !removedIDs.isEmpty, let keepIndex = tracks.firstIndex(where: { $0.id == keptID }) else { return }
+        if tracks.contains(where: { removedIDs.contains($0.id) && $0.isLiked }), tracks[keepIndex].likedAt == nil {
+            tracks[keepIndex].likedAt = tracks.filter { removedIDs.contains($0.id) }.compactMap(\.likedAt).min()
+        }
+        for i in playlists.indices {
+            playlists[i].trackIDs = playlists[i].trackIDs.map { removedIDs.contains($0) ? keptID : $0 }
+        }
+        delete(removedIDs)
+    }
+
     /// Stores a song's measured volume-levelling gain.
     func setLevelGain(_ db: Double, for id: UUID) {
         guard let i = tracks.firstIndex(where: { $0.id == id }) else { return }

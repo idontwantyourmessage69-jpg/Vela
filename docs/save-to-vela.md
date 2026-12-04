@@ -74,6 +74,10 @@ It saves YouTube's own AAC audio as `.m4a`: no conversion, no quality loss, and 
 - **In Vela:** open a video in Watch → tap **⬇︎ Save to Phone** in the toolbar. Shortcuts runs, a-Shell downloads
   (a few seconds for a normal song), then Vela reopens on Listen with the new song.
 - **From the YouTube app or Safari:** Share → **Save to Vela**.
+- **Whole playlists and albums:** open a playlist (or a video playing from one) in Watch and tap
+  **⬇︎ Save to Phone** → **Whole Playlist / Album**. The same shortcut downloads every song in it,
+  one after another (no changes needed: a playlist link always downloads the full list). Then use
+  ⚙ → **Fill In Missing Details Now** in Listen, or let automatic details tag them as they arrive.
 
 Saved songs live in **Files › On My iPhone › Vela › Music**, play offline, and work with the visualizer,
 likes, playlists and Edit Info like any other song.

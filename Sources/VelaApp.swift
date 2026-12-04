@@ -41,29 +41,32 @@ enum AppMode: String {
 struct RootView: View {
     @EnvironmentObject private var library: MusicLibrary
     @State private var mode: AppMode?
-    /// Page Watch opens on (a YouTube search from Listen); nil = YouTube home.
-    @State private var watchStart: URL?
+    /// Watch's page, created the first time Watch opens and kept while switching modes.
+    @State private var watchModel: WatchModel?
+    @AppStorage("theme") private var theme: AppTheme = .vela
 
     var body: some View {
         ZStack {
             switch mode {
             case .none:
                 LauncherView { picked in
-                    watchStart = nil
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = picked }
+                    if picked == .video { openWatch(nil) } else { switchTo(picked) }
                 }
                 .transition(.opacity)
             case .video?:
-                VideoHomeView(startURL: watchStart, onExit: backToLauncher)
-                    .transition(.move(edge: .trailing))
+                if let watchModel {
+                    VideoHomeView(model: watchModel, onExit: backToLauncher)
+                        .transition(.move(edge: .trailing))
+                }
             case .music?:
                 MusicHomeView(onExit: backToLauncher, onSearchYouTube: { query in
-                    watchStart = query.isEmpty ? nil : YouTubeAudio.searchURL(query)
-                    switchTo(.video)
+                    openWatch(query.isEmpty ? nil : YouTubeAudio.searchURL(query))
                 })
                 .transition(.move(edge: .trailing))
             }
         }
+        // A new theme redraws everything in its colours (Watch's page is kept).
+        .id(theme)
         .onOpenURL { url in
             Task {
                 if url.scheme?.lowercased() == "vela" {
@@ -76,6 +79,16 @@ struct RootView: View {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = .music }
             }
         }
+    }
+
+    /// Shows Watch, creating its page the first time; `url` opens a specific page (e.g. a search).
+    private func openWatch(_ url: URL?) {
+        if let existing = watchModel {
+            if let url { existing.open(url) }
+        } else {
+            watchModel = WatchModel(start: url)
+        }
+        switchTo(.video)
     }
 
     private func switchTo(_ target: AppMode) {

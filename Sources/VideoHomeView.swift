@@ -4,18 +4,14 @@ import WebKit
 
 /// Watch mode: mobile YouTube in an ad-blocking web view, with a slim browser toolbar.
 struct VideoHomeView: View {
+    /// Kept by the app between mode switches, so Watch reopens on the same page.
+    @ObservedObject var model: WatchModel
     let onExit: () -> Void
     @EnvironmentObject private var player: PlayerController
-    @StateObject private var model: WatchModel
-    @State private var showBlockerInfo = false
+    @State private var showSettings = false
+    @State private var showSaveChoice = false
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("autoPiP") private var autoPiP = true
-
-    /// `startURL`: open this page first (e.g. a YouTube search from Listen).
-    init(startURL: URL? = nil, onExit: @escaping () -> Void) {
-        self.onExit = onExit
-        _model = StateObject(wrappedValue: WatchModel(start: startURL))
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,11 +66,19 @@ struct VideoHomeView: View {
                 SafariView(url: url).ignoresSafeArea()
             }
         }
-        .alert("Ad blocking", isPresented: $showBlockerInfo) {
-            Button(autoPiP ? "Turn Off Auto Picture in Picture" : "Turn On Auto Picture in Picture") { autoPiP.toggle() }
-            Button("OK", role: .cancel) {}
+        .sheet(isPresented: $showSettings) {
+            WatchSettingsSheet(model: model)
+        }
+        .confirmationDialog("Save to Phone", isPresented: $showSaveChoice, titleVisibility: .visible) {
+            if let videoID = model.currentVideoID {
+                Button("This Song") { saveWithShortcut(link: "https://www.youtube.com/watch?v=\(videoID)") }
+            }
+            if let listID = model.currentPlaylistID {
+                Button("Whole Playlist / Album") { saveWithShortcut(link: "https://www.youtube.com/playlist?list=\(listID)") }
+            }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text(blockerSummary)
+            Text("A whole playlist saves every song in it, one after another; long ones take a while.")
         }
     }
 
@@ -85,22 +89,28 @@ struct VideoHomeView: View {
                 .disabled(!model.canGoBack)
             barButton("house", label: "Home") { model.goHome() }
             barButton("arrow.down.circle", label: "Save to Phone",
-                      tint: model.currentVideoID == nil ? .secondary : .listenAccent) {
-                if model.currentVideoID == nil {
-                    model.flash("Open a video to save its audio")
+                      tint: model.currentVideoID == nil && model.currentPlaylistID == nil ? .secondary : .listenAccent) {
+                if let listID = model.currentPlaylistID {
+                    if model.currentVideoID == nil {
+                        saveWithShortcut(link: "https://www.youtube.com/playlist?list=\(listID)")
+                    } else {
+                        showSaveChoice = true
+                    }
+                } else if let videoID = model.currentVideoID {
+                    saveWithShortcut(link: "https://www.youtube.com/watch?v=\(videoID)")
                 } else {
-                    saveWithShortcut()
+                    model.flash("Open a video or playlist to save it")
                 }
             }
             barButton(model.isLoading ? "xmark" : "arrow.clockwise", label: model.isLoading ? "Stop" : "Reload") { model.reloadOrStop() }
             barButton(model.inPiP ? "pip.exit" : "pip.enter",
                       label: model.inPiP ? "Exit Picture in Picture" : "Picture in Picture",
                       tint: model.inPiP ? .watchAccent : (model.hasVideo ? .primary : .secondary)) { model.togglePiP() }
-            Button { showBlockerInfo = true } label: {
+            Button { showSettings = true } label: {
                 HStack(spacing: 3) {
                     Image(systemName: model.rulesActive ? "checkmark.shield.fill" : "shield")
-                    if model.adsSkipped > 0 {
-                        Text("\(model.adsSkipped)")
+                    if model.adsSkipped + model.sponsorsSkipped > 0 {
+                        Text("\(model.adsSkipped + model.sponsorsSkipped)")
                             .font(.caption2.monospacedDigit().weight(.semibold))
                     }
                 }
@@ -109,18 +119,16 @@ struct VideoHomeView: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel("Ad blocking info")
+            .accessibilityLabel("Watch settings")
         }
         .padding(.horizontal, 6)
         .padding(.top, 4)
         .background(.ultraThinMaterial)
     }
 
-    /// Runs the "Save to Vela" shortcut (a-Shell + yt-dlp) with this video's link. The shortcut saves the
-    /// audio into Vela's Music folder and reopens Vela (vela://), where Listen picks the new song up.
-    private func saveWithShortcut() {
-        guard let videoID = model.currentVideoID else { return }
-        let link = "https://www.youtube.com/watch?v=\(videoID)"
+    /// Runs the "Save to Vela" shortcut (a-Shell + yt-dlp) with a video or playlist link. The shortcut saves
+    /// the audio into Vela's Music folder and reopens Vela (vela://), where Listen picks the new songs up.
+    private func saveWithShortcut(link: String) {
         let encode: (String) -> String = { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0 }
         let address = "shortcuts://run-shortcut?name=\(encode(Self.shortcutName))&input=text&text=\(encode(link))"
         guard let url = URL(string: address) else { return }
@@ -144,15 +152,6 @@ struct VideoHomeView: View {
         .tint(tint)
     }
 
-    private var blockerSummary: String {
-        let rules = model.rulesActive
-            ? "Ad and tracking requests are blocked before they load."
-            : "The network filter didn't load, so only the in-page blocking is active."
-        let skipped = model.adsSkipped == 0
-            ? "No video ads have needed skipping this session."
-            : "\(model.adsSkipped) video ad\(model.adsSkipped == 1 ? "" : "s") skipped this session."
-        return "\(rules) Ad data is removed from videos before they play, promo cards and popups are hidden, and any ad that slips through is muted and skipped.\n\n\(skipped)"
-    }
 }
 
 /// Hosts the on-screen page, plus the parked page (whose video is in PiP) hidden behind it.

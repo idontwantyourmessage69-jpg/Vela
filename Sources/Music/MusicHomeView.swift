@@ -150,6 +150,8 @@ struct ListenSettingsSheet: View {
                     }
                 }
 
+                ThemeSection()
+
                 PlaybackSettingsSection()
 
                 Section {

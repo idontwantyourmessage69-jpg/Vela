@@ -2,20 +2,30 @@
 # Vela's 3D visualizer sphere glowing behind a "V" whose two strokes are audio waveforms
 # (rows of equalizer bars running along each arm). Red-to-purple on black.
 # Run from the repo root:  powershell -File tools\make-icon.ps1
+#   (draws the main icon). Themes: tools\make-theme-icons.ps1 calls this with -Tip / -Point / -Out / -Size.
 # Note: use 0.0 / 1.0 literals with [Math]::Max/Min - an integer 0 picks the int overload and rounds.
+param(
+    [int[]]$Tip = @(235, 45, 70),       # colour at the V's tips (theme's Watch accent)
+    [int[]]$Point = @(150, 105, 255),   # colour at the V's point (theme's Listen accent)
+    [string]$Out = '',
+    [int]$Size = 1024
+)
 Add-Type -AssemblyName System.Drawing
 
 $size = 1024
-$dir = Join-Path $PSScriptRoot '..\Resources\Assets.xcassets\AppIcon.appiconset'
-$out = Join-Path (Resolve-Path $dir).Path 'icon-1024.png'
+if (-not $Out) {
+    $dir = Join-Path $PSScriptRoot '..\Resources\Assets.xcassets\AppIcon.appiconset'
+    $Out = Join-Path (Resolve-Path $dir).Path 'icon-1024.png'
+}
+$out = $Out
 
 $bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = 'AntiAlias'
 $g.Clear([System.Drawing.Color]::Black)
 
-$red = @(235, 45, 70)
-$purple = @(150, 105, 255)
+$red = $Tip
+$purple = $Point
 function Mix([double]$t, [double]$bright, [double]$alpha) {
     $t = [Math]::Max(0.0, [Math]::Min(1.0, $t))
     $c = for ($k = 0; $k -lt 3; $k++) { [int][Math]::Min(255.0, ($red[$k] + ($purple[$k] - $red[$k]) * $t) * $bright) }
@@ -88,6 +98,15 @@ foreach ($c in $columns) {
     $glow.Dispose(); $pen.Dispose()
 }
 $g.Dispose()
+if ($Size -ne 1024) {
+    $small = New-Object System.Drawing.Bitmap($Size, $Size, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $gs = [System.Drawing.Graphics]::FromImage($small)
+    $gs.InterpolationMode = 'HighQualityBicubic'
+    $gs.DrawImage($bmp, 0, 0, $Size, $Size)
+    $gs.Dispose()
+    $bmp.Dispose()
+    $bmp = $small
+}
 $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
 Write-Output "Wrote $out"

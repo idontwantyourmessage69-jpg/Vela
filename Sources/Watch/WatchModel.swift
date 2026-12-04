@@ -22,6 +22,7 @@ final class WatchModel: NSObject, ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var progress: Double = 0
     @Published private(set) var adsSkipped = 0
+    @Published private(set) var sponsorsSkipped = 0
     @Published private(set) var rulesActive = false
     /// A non-YouTube link the user tapped; shown in a Safari sheet instead of leaving the app's YouTube view.
     @Published var externalURL: URL?
@@ -34,6 +35,8 @@ final class WatchModel: NSObject, ObservableObject {
     @Published var notice: String?
     /// The YouTube video open on screen, if any (enables "Send to Listen").
     @Published private(set) var currentVideoID: String?
+    /// The playlist / album open on screen, if any (offers "Save Whole Playlist").
+    @Published private(set) var currentPlaylistID: String?
 
 
     /// Called when a video starts playing (used to pause music).
@@ -62,6 +65,8 @@ final class WatchModel: NSObject, ObservableObject {
         config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
 
         let content = WKUserContentController()
+        // SponsorBlock settings first, so the page script sees them.
+        content.addUserScript(WKUserScript(source: SponsorCategory.pageSettingsScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(source: AdBlocker.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         config.userContentController = content
 
@@ -122,11 +127,36 @@ final class WatchModel: NSObject, ObservableObject {
         }.store(in: &bindings)
         view.publisher(for: \.url).sink { [weak self] url in
             let videoID = YouTubeAudio.videoID(from: url)
-            Task { @MainActor in self?.currentVideoID = videoID }
+            let listID = Self.playlistID(from: url)
+            Task { @MainActor in
+                self?.currentVideoID = videoID
+                self?.currentPlaylistID = listID
+            }
         }.store(in: &bindings)
 
         hasVideo = false
         videoPlaying = false
+    }
+
+    /// Pushes changed SponsorBlock settings into open pages (new pages get them at load).
+    func applySponsorBlockSettings() {
+        let js = SponsorCategory.pageSettingsScript + " if (window.__velaSBReset) window.__velaSBReset(); 0"
+        for view in [webView, parkedWebView].compactMap({ $0 }) {
+            view.evaluateJavaScript(js, completionHandler: nil)
+        }
+        // New pages pick up the settings from a fresh copy of the start-of-page script.
+        let content = configuration.userContentController
+        let scripts = content.userScripts
+        content.removeAllUserScripts()
+        content.addUserScript(WKUserScript(source: SponsorCategory.pageSettingsScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        for script in scripts where !script.source.hasPrefix("window.__velaSponsorBlock") {
+            content.addUserScript(script)
+        }
+    }
+
+    /// Opens a page (e.g. a search from Listen) in the existing Watch page.
+    func open(_ url: URL) {
+        webView.load(URLRequest(url: url))
     }
 
     // MARK: - Toolbar actions
@@ -306,6 +336,11 @@ final class WatchModel: NSObject, ObservableObject {
         case "adSkipped":
             adsSkipped += 1
 
+        case "sponsorSkipped":
+            guard fromScreen else { return }
+            sponsorsSkipped += 1
+            flash("Skipped \(SponsorCategory.name(for: message["category"] as? String ?? ""))")
+
         case "videoPlay":
             guard fromScreen else { return }
             // Muted previews in the feed don't count; only a real video you opened does.
@@ -335,6 +370,16 @@ final class WatchModel: NSObject, ObservableObject {
         default:
             break
         }
+    }
+
+    /// `list=` from a watch or playlist link. Endless auto-generated mixes (RD…) and private
+    /// lists (Watch Later, Liked) are left out.
+    nonisolated static func playlistID(from url: URL?) -> String? {
+        guard let url, let host = url.host?.lowercased(), host.hasSuffix("youtube.com"),
+              let list = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "list" })?.value,
+              !list.isEmpty, !list.hasPrefix("RD"), list != "WL", list != "LL" else { return nil }
+        return list
     }
 
     // MARK: - Which sites stay in the YouTube view

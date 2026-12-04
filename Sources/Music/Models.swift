@@ -109,9 +109,62 @@ enum Haptics {
     }
 }
 
+/// Colour themes: Watch's and Listen's accent colours, plus the matching app icon.
+enum AppTheme: String, CaseIterable, Identifiable {
+    case vela, ocean, sunset, forest, gold, mono
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .vela: return "Vela"
+        case .ocean: return "Ocean"
+        case .sunset: return "Sunset"
+        case .forest: return "Forest"
+        case .gold: return "Gold"
+        case .mono: return "Mono"
+        }
+    }
+
+    /// (red, green, blue) 0–255. Kept in sync with tools/make-icon.ps1.
+    var watchRGB: (Double, Double, Double) {
+        switch self {
+        case .vela: return (242, 64, 77)
+        case .ocean: return (0, 200, 220)
+        case .sunset: return (255, 140, 50)
+        case .forest: return (70, 205, 120)
+        case .gold: return (255, 196, 70)
+        case .mono: return (235, 235, 235)
+        }
+    }
+
+    var listenRGB: (Double, Double, Double) {
+        switch self {
+        case .vela: return (158, 115, 255)
+        case .ocean: return (80, 130, 255)
+        case .sunset: return (240, 70, 150)
+        case .forest: return (30, 175, 195)
+        case .gold: return (255, 125, 45)
+        case .mono: return (150, 150, 165)
+        }
+    }
+
+    var watch: Color { Color(red: watchRGB.0 / 255, green: watchRGB.1 / 255, blue: watchRGB.2 / 255) }
+    var listen: Color { Color(red: listenRGB.0 / 255, green: listenRGB.1 / 255, blue: listenRGB.2 / 255) }
+
+    /// Alternate app icon name (nil = the main icon).
+    var iconName: String? { self == .vela ? nil : "AppIcon-\(name)" }
+    /// Small preview image of the icon, for the picker.
+    var iconPreview: String { "IconPreview-\(name)" }
+
+    static var current: AppTheme {
+        AppTheme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .vela
+    }
+}
+
 extension Color {
-    static let listenAccent = Color(red: 0.62, green: 0.45, blue: 1.00)
-    static let watchAccent = Color(red: 0.95, green: 0.25, blue: 0.30)
+    static var listenAccent: Color { AppTheme.current.listen }
+    static var watchAccent: Color { AppTheme.current.watch }
 }
 
 enum TimeFormat {

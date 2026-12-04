@@ -318,6 +318,52 @@ enum AdBlocker {
       document.addEventListener('touchend', endDrag, { passive: true, capture: true });
       document.addEventListener('touchcancel', endDrag, { passive: true, capture: true });
 
+      // ---- SponsorBlock: skip sponsor reads and similar segments (community-submitted) ----
+      // Privacy: only the first 4 characters of a hash of the video id are sent; the match is picked out here.
+      const sb = { videoId: null, segments: [], done: new Set() };
+      const sbSettings = () => window.__velaSponsorBlock || { enabled: true, categories: ['sponsor', 'selfpromo', 'interaction'] };
+      const sha256Hex = async (text) => {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      };
+      const loadSegments = async (vid) => {
+        sb.videoId = vid;
+        sb.segments = [];
+        sb.done = new Set();
+        const settings = sbSettings();
+        if (!vid || !settings.enabled || !settings.categories.length) return;
+        try {
+          const prefix = (await sha256Hex(vid)).slice(0, 4);
+          const url = 'https://sponsor.ajay.app/api/skipSegments/' + prefix
+            + '?categories=' + encodeURIComponent(JSON.stringify(settings.categories));
+          const response = await fetch(url);
+          if (!response.ok) return;
+          const list = await response.json();
+          const match = (list || []).find((entry) => entry.videoID === vid);
+          if (sb.videoId !== vid || !match) return;
+          sb.segments = (match.segments || [])
+            .filter((s) => !s.actionType || s.actionType === 'skip')
+            .map((s) => ({ start: s.segment[0], end: s.segment[1], category: s.category, id: s.UUID }));
+        } catch (e) {}
+      };
+      window.__velaSBReset = () => { sb.videoId = null; };
+      setInterval(() => {
+        const vid = currentVideoId();
+        if (vid !== sb.videoId) loadSegments(vid);
+        if (!sb.segments.length || inAd) return;
+        const v = mainVideo();
+        if (!v || v.paused) return;
+        const t = v.currentTime;
+        for (const s of sb.segments) {
+          // Skip each segment once (seeking back into it lets you watch it).
+          if (t >= s.start && t < s.end - 0.4 && !sb.done.has(s.id)) {
+            sb.done.add(s.id);
+            v.currentTime = s.end;
+            post({ type: 'sponsorSkipped', category: s.category, seconds: s.end - s.start });
+          }
+        }
+      }, 400);
+
       window.__velaVideoState = () => {
         const v = mainVideo();
         return !v ? 'none' : (v.paused || v.ended) ? 'paused' : 'playing';

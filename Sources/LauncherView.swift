@@ -27,14 +27,14 @@ struct LauncherView: View {
                     title: "Watch",
                     subtitle: "Browse and watch videos, ad-free",
                     symbol: "play.rectangle.fill",
-                    colors: [Color(red: 0.95, green: 0.25, blue: 0.30), Color(red: 0.70, green: 0.10, blue: 0.35)]
+                    colors: [Color.watchAccent, Color.watchAccent.opacity(0.55)]
                 ) { onPick(.video) }
 
                 ModeCard(
                     title: "Listen",
                     subtitle: "Your library, playlists and downloads",
                     symbol: "music.note",
-                    colors: [Color(red: 0.55, green: 0.35, blue: 1.00), Color(red: 0.25, green: 0.20, blue: 0.75)]
+                    colors: [Color.listenAccent, Color.listenAccent.opacity(0.55)]
                 ) { onPick(.music) }
 
                 Spacer()

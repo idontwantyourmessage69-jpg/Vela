@@ -6,6 +6,7 @@ import SwiftUI
 /// in Cover Art mode it's the embedded cover, falling back to the generated art.
 struct ArtworkView: View {
     @EnvironmentObject private var library: MusicLibrary
+    @EnvironmentObject private var player: PlayerController
     @AppStorage("artMode") private var artMode: ArtMode = .visualizer
     @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
     let track: Track?
@@ -16,6 +17,18 @@ struct ArtworkView: View {
     /// nil = fill the available width.
     var size: CGFloat? = nil
     var corner: CGFloat = 8
+    /// Set for album artwork: it comes alive while the current song is from this album.
+    var albumID: String? = nil
+    /// Playlists stay powered off.
+    var allowLive = true
+
+    /// In visualizer mode: is this the current song (or its album)? Then it shows the live visualizer,
+    /// which is lit while playing and powers down to white when paused.
+    private var isLive: Bool {
+        guard allowLive, artMode == .visualizer, let current = player.current else { return false }
+        if let albumID { return current.albumKey == albumID }
+        return track?.id == current.id
+    }
 
     var body: some View {
         Color.clear
@@ -25,12 +38,16 @@ struct ArtworkView: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
-                } else {
-                    GeneratedArt(
-                        seed: seed ?? track.map { ArtSeed.of($0.id) } ?? 0,
+                } else if isLive {
+                    LiveVisualizer(
                         style: style ?? visualizerStyle,
+                        seed: seed ?? track.map { ArtSeed.of($0.id) } ?? 0,
                         detailed: (size ?? 200) > 120
                     )
+                    .background(Color.black)
+                } else {
+                    // Not playing: the plain white "powered off" sphere.
+                    GeneratedArt(seed: 0, detailed: (size ?? 200) > 120, poweredOff: true)
                 }
             }
             .frame(width: size, height: size)
@@ -333,7 +350,7 @@ struct PlaylistRow: View {
     var body: some View {
         let tracks = library.tracks(in: playlist)
         HStack(spacing: 12) {
-            ArtworkView(track: tracks.first(where: \.hasArtwork) ?? tracks.first, seed: ArtSeed.of(playlist.id), style: .sphere, size: 54, corner: 8)
+            ArtworkView(track: tracks.first(where: \.hasArtwork) ?? tracks.first, seed: ArtSeed.of(playlist.id), style: .sphere, size: 54, corner: 8, allowLive: false)
             VStack(alignment: .leading, spacing: 2) {
                 Text(playlist.name)
                     .font(.body.weight(.semibold))

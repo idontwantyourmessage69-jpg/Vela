@@ -220,7 +220,8 @@ struct NowPlayingView: View {
         Color.black
             .overlay {
                 if artMode == .visualizer {
-                    let palette = VisualizerPalette(seed: player.current.map { ArtSeed.of($0.id) } ?? 0)
+                    let palette = VisualizerPalette(seed: player.current.map { ArtSeed.of($0.id) } ?? 0,
+                                                    life: player.isPlaying ? 1 : 0)
                     RadialGradient(
                         colors: [palette.color(0, brightness: 0.6, opacity: 0.35), .black],
                         center: UnitPoint(x: 0.5, y: 0.35), startRadius: 10, endRadius: 520

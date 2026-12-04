@@ -53,8 +53,42 @@ final class PlayerController: ObservableObject {
     private var itemStatusObservation: NSKeyValueObservation?
     private var notificationTokens: [NSObjectProtocol] = []
 
-    init(library: MusicLibrary) {
+    // MARK: Listening history
+
+    let history: ListeningHistory
+    /// The song being listened to right now, and how long it's actually been heard.
+    private var session: (track: Track, start: Date, seconds: Double)?
+    private var lastTick: Date?
+    /// Set when a song ends on its own, so the next load doesn't count it as skipped.
+    private var endedNaturally = false
+
+    private func beginSession(_ track: Track) {
+        commitSession()
+        session = (track, Date(), 0)
+        lastTick = nil
+    }
+
+    /// Saves the current listening session. Moving on before it counts as a play marks it skipped.
+    private func commitSession() {
+        guard let session else { return }
+        self.session = nil
+        let counted = session.seconds >= min(30, max(session.track.duration, 1) * 0.5)
+        history.record(track: session.track, start: session.start, seconds: session.seconds,
+                       skipped: !counted && !endedNaturally)
+        endedNaturally = false
+    }
+
+    /// Called from the time observer: adds real listening time while playing.
+    private func tickSession() {
+        let now = Date()
+        defer { lastTick = now }
+        guard isPlaying, session != nil, let last = lastTick else { return }
+        session?.seconds += min(1, now.timeIntervalSince(last))
+    }
+
+    init(library: MusicLibrary, history: ListeningHistory) {
         self.library = library
+        self.history = history
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         observePlayer()
         configureRemoteCommands()
@@ -220,6 +254,7 @@ final class PlayerController: ObservableObject {
     }
 
     func stop() {
+        commitSession()
         player.pause()
         player.replaceCurrentItem(with: nil)
         queue = []
@@ -237,6 +272,7 @@ final class PlayerController: ObservableObject {
         guard queue.indices.contains(i) else { return }
         index = i
         let track = queue[i]
+        beginSession(library.track(track.id) ?? track)
         let token = UUID()
         loadToken = token
         currentTime = 0
@@ -334,7 +370,11 @@ final class PlayerController: ObservableObject {
 
     private func advance(automatic: Bool) {
         guard let i = index else { return }
+        // A song that reached its end was listened to, not skipped.
+        if automatic { endedNaturally = true }
         if automatic && repeatMode == .one {
+            // Each repeat counts as its own listen.
+            if let track = current { beginSession(track) }
             seek(to: 0)
             player.play()
         } else if i + 1 < queue.count {
@@ -343,6 +383,7 @@ final class PlayerController: ObservableObject {
             load(0, autoplay: true)
         } else {
             // End of the queue: stop on the last song, rewound.
+            if let track = current { beginSession(track) }
             player.pause()
             seek(to: 0)
         }
@@ -354,6 +395,7 @@ final class PlayerController: ObservableObject {
             queue: .main
         ) { [weak self] time in
             guard let self else { return }
+            self.tickSession()
             if !self.isScrubbing {
                 self.currentTime = time.seconds.isFinite ? time.seconds : 0
             }

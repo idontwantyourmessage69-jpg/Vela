@@ -55,7 +55,7 @@ final class MusicLibrary: ObservableObject {
 
     var albums: [Album] {
         let named = tracks.filter { $0.album != "Unknown Album" }
-        let groups = Dictionary(grouping: named) { $0.album.lowercased() + "\u{1F}" + $0.artist.lowercased() }
+        let groups = Dictionary(grouping: named) { $0.albumKey }
         return groups.map { key, items in
             let sorted = items.sorted {
                 ($0.trackNumber ?? Int.max, $0.title) < ($1.trackNumber ?? Int.max, $1.title)

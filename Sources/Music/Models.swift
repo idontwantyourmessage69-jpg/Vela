@@ -19,6 +19,8 @@ struct Track: Identifiable, Codable, Hashable {
 
     var isLiked: Bool { likedAt != nil }
     var isStream: Bool { remoteVideoID != nil }
+    /// Identifies the album this song belongs to (matches `Album.id`).
+    var albumKey: String { album.lowercased() + "\u{1F}" + artist.lowercased() }
 }
 
 /// Changes from the Edit Info sheet. nil fields are left alone.

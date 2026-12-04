@@ -21,15 +21,33 @@ struct MusicHomeView: View {
     @EnvironmentObject private var player: PlayerController
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var ui = MusicUIState()
+    @State private var tab: ListenTab = .songs
+
+    enum ListenTab: Hashable { case vela, songs, albums, playlists, stats }
 
     var body: some View {
-        TabView {
-            MusicTab(title: "Songs", onExit: onExit) { SongsView() }
+        TabView(selection: $tab) {
+            // Bottom-left "Vela" item: goes back to the Watch / Listen launcher (like Watch's toolbar).
+            Color.black
+                .tabItem { Label("Vela", systemImage: "square.grid.2x2") }
+                .tag(ListenTab.vela)
+            MusicTab(title: "Songs") { SongsView() }
                 .tabItem { Label("Songs", systemImage: "music.note") }
-            MusicTab(title: "Albums", onExit: onExit) { AlbumsView() }
+                .tag(ListenTab.songs)
+            MusicTab(title: "Albums") { AlbumsView() }
                 .tabItem { Label("Albums", systemImage: "square.stack.fill") }
-            MusicTab(title: "Playlists", onExit: onExit) { PlaylistsView() }
+                .tag(ListenTab.albums)
+            MusicTab(title: "Playlists") { PlaylistsView() }
                 .tabItem { Label("Playlists", systemImage: "music.note.list") }
+                .tag(ListenTab.playlists)
+            MusicTab(title: "Stats") { StatsView() }
+                .tabItem { Label("Stats", systemImage: "chart.bar.xaxis") }
+                .tag(ListenTab.stats)
+        }
+        .onChange(of: tab) { newTab in
+            guard newTab == .vela else { return }
+            tab = .songs
+            onExit()
         }
         .tint(.listenAccent)
         .onAppear { ui.searchYouTube = onSearchYouTube }
@@ -70,10 +88,9 @@ struct MusicHomeView: View {
     }
 }
 
-/// One tab: its own navigation stack, the mode switcher, the display menu, and the mini player.
+/// One tab: its own navigation stack, the display menu, and the mini player.
 struct MusicTab<Content: View>: View {
     let title: String
-    let onExit: () -> Void
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -81,8 +98,7 @@ struct MusicTab<Content: View>: View {
             content
                 .navigationTitle(title)
                 .toolbar {
-                    ToolbarItemGroup(placement: .navigationBarLeading) {
-                        SwitchModeButton(action: onExit)
+                    ToolbarItem(placement: .navigationBarLeading) {
                         DisplayMenu()
                     }
                 }
@@ -499,7 +515,7 @@ struct AlbumGroupRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), size: 46, corner: 6)
+            ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), size: 46, corner: 6, albumID: album.id)
             VStack(alignment: .leading, spacing: 2) {
                 Text(album.name)
                     .lineLimit(1)
@@ -628,7 +644,7 @@ struct AlbumsView: View {
                         AlbumDetailView(albumID: album.id)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), corner: 10)
+                            ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), corner: 10, albumID: album.id)
                             Text(album.name)
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
@@ -654,7 +670,7 @@ struct AlbumDetailView: View {
         if let album = library.albums.first(where: { $0.id == albumID }) {
             TrackListScreen(tracks: album.tracks, numbered: true) {
                 VStack(spacing: 8) {
-                    ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), size: 220, corner: 14)
+                    ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), size: 220, corner: 14, albumID: album.id)
                         .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
                     Text(album.name)
                         .font(.title2.bold())
@@ -780,7 +796,7 @@ struct PlaylistDetailView: View {
             let tracks = library.tracks(in: playlist)
             TrackListScreen(tracks: tracks, playlistID: playlistID) {
                 VStack(spacing: 8) {
-                    ArtworkView(track: nil, seed: ArtSeed.of(playlist.id), style: .sphere, size: 180, corner: 14)
+                    ArtworkView(track: nil, seed: ArtSeed.of(playlist.id), style: .sphere, size: 180, corner: 14, allowLive: false)
                     Text(playlist.name)
                         .font(.title2.bold())
                         .multilineTextAlignment(.center)

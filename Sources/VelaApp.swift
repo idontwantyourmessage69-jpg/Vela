@@ -5,11 +5,14 @@ struct VelaApp: App {
     // Live for the whole app run, so music keeps its queue while you flip between modes.
     @StateObject private var library: MusicLibrary
     @StateObject private var player: PlayerController
+    @StateObject private var history: ListeningHistory
 
     init() {
         let library = MusicLibrary()
+        let history = ListeningHistory()
         _library = StateObject(wrappedValue: library)
-        _player = StateObject(wrappedValue: PlayerController(library: library))
+        _history = StateObject(wrappedValue: history)
+        _player = StateObject(wrappedValue: PlayerController(library: library, history: history))
     }
 
     var body: some Scene {
@@ -17,6 +20,7 @@ struct VelaApp: App {
             RootView()
                 .environmentObject(library)
                 .environmentObject(player)
+                .environmentObject(history)
                 .preferredColorScheme(.dark)
         }
     }

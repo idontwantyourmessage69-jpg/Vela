@@ -20,18 +20,27 @@ enum ArtMode: String, CaseIterable, Identifiable {
 /// Each song gets its own colour family, picked from a set that sits well on black.
 struct VisualizerPalette {
     let hue: Double
+    /// 0 = powered off (plain white), 1 = the song's full colour. In between while coming to life.
+    var life: Double = 1
 
     private static let hues: [Double] = [0.99, 0.76, 0.55, 0.07, 0.90, 0.47, 0.67, 0.13]
 
-    init(seed: UInt64) {
+    init(seed: UInt64, life: Double = 1) {
         hue = Self.hues[Int(seed % UInt64(Self.hues.count))]
+        self.life = life
     }
+
+    /// The "switched off" look: white, no colour.
+    static let poweredOff = VisualizerPalette(seed: 0, life: 0)
 
     /// `t` 0...1 runs across the spectrum (bass to treble) and shifts the hue slightly.
     func color(_ t: Double, brightness: Double, opacity: Double = 1) -> Color {
         var h = hue + t * 0.14
         h -= floor(h)
-        return Color(hue: h, saturation: 0.82 - t * 0.3, brightness: min(1, brightness), opacity: max(0, min(1, opacity)))
+        let saturation = (0.82 - t * 0.3) * life
+        // Powered off reads as soft white rather than dim grey.
+        let lit = min(1, brightness * (0.72 + 0.28 * life) + (1 - life) * 0.22)
+        return Color(hue: h, saturation: saturation, brightness: lit, opacity: max(0, min(1, opacity)))
     }
 }
 
@@ -222,16 +231,35 @@ enum VisualizerRenderer {
     }
 }
 
-/// Smooths raw bands frame to frame: quick rise, slow fall, gentle breathing when silent.
+/// Smooths raw bands frame to frame (quick rise, slow fall) and runs the power-up / power-down:
+/// `life` eases to 1 while playing and back to 0 when paused, and the spin slows to a stop.
 final class LevelSmoother {
-    private var values: [Float] = []
+    /// Even, still level of a powered-off sphere.
+    static let offLevel: Float = 0.2
 
-    func update(raw: [Float]?, time: Double, count: Int) -> [Float] {
-        if values.count != count { values = Array(repeating: 0, count: count) }
+    private var values: [Float] = []
+    private(set) var life: Double = 0
+    /// Rotation clock that only advances while the visualizer is alive.
+    private(set) var spin: Double = 0
+    private var lastTime: Double?
+
+    func update(raw: [Float]?, time: Double, count: Int, playing: Bool) -> [Float] {
+        if values.count != count { values = Array(repeating: Self.offLevel, count: count) }
+        let dt = min(0.1, max(0, time - (lastTime ?? time)))
+        lastTime = time
+
+        life += ((playing ? 1 : 0) - life) * (playing ? 0.07 : 0.1)
+        spin += dt * life
+
         for i in 0..<count {
-            let idle = Float(0.07 + 0.05 * sin(time * 1.3 + Double(i) * 0.45))
-            let incoming: Float = (raw != nil && i < raw!.count) ? raw![i] : 0
-            let target = max(incoming, idle)
+            let target: Float
+            if playing {
+                let idle = Float(0.07 + 0.05 * sin(time * 1.3 + Double(i) * 0.45))
+                let incoming: Float = (raw != nil && i < raw!.count) ? raw![i] : 0
+                target = max(incoming, idle)
+            } else {
+                target = Self.offLevel
+            }
             let speed: Float = target > values[i] ? 0.55 : 0.12
             values[i] += (target - values[i]) * speed
         }
@@ -239,7 +267,8 @@ final class LevelSmoother {
     }
 }
 
-/// The animated visualizer, driven by what's actually playing.
+/// The visualizer for whatever is current. Playing: comes alive in the song's colours and reacts
+/// to the audio. Paused: powers down to the still white sphere.
 struct LiveVisualizer: View {
     @EnvironmentObject private var player: PlayerController
     let style: VisualizerStyle
@@ -248,33 +277,43 @@ struct LiveVisualizer: View {
     @State private var smoother = LevelSmoother()
 
     var body: some View {
-        let palette = VisualizerPalette(seed: seed)
-        TimelineView(.animation) { timeline in
+        let playing = player.isPlaying
+        TimelineView(.animation(minimumInterval: playing ? nil : 1.0 / 20, paused: false)) { timeline in
             Canvas { context, size in
                 let time = timeline.date.timeIntervalSinceReferenceDate
-                let raw = player.isPlaying ? player.spectrum.snapshot() : nil
-                let levels = smoother.update(raw: raw, time: time, count: AudioSpectrum.bandCount)
-                VisualizerRenderer.draw(context, size: size, levels: levels, time: time,
-                                        style: style, palette: palette, detailed: detailed)
+                let raw = playing ? player.spectrum.snapshot() : nil
+                let levels = smoother.update(raw: raw, time: time, count: AudioSpectrum.bandCount, playing: playing)
+                let life = smoother.life
+                // Powered off it's always the sphere; the chosen shape takes over as it comes alive.
+                let shape: VisualizerStyle = life < 0.5 ? .sphere : style
+                VisualizerRenderer.draw(context, size: size, levels: levels, time: smoother.spin + Double(seed % 100),
+                                        style: shape, palette: VisualizerPalette(seed: seed, life: life), detailed: detailed)
             }
         }
     }
 }
 
 /// A still frame of the visualizer, used as the picture for a song, album or playlist.
+/// `poweredOff` (how songs that aren't playing look): an even, still, white sphere.
 struct GeneratedArt: View {
     let seed: UInt64
     var style: VisualizerStyle = .ring
     var detailed = false
+    var poweredOff = false
 
     var body: some View {
-        let palette = VisualizerPalette(seed: seed)
         Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
-            let levels = VisualizerRenderer.staticLevels(seed: seed, count: detailed ? 48 : 24)
-            let time = Double(seed % 1000) / 37
-            VisualizerRenderer.draw(context, size: size, levels: levels, time: time,
-                                    style: style, palette: palette, detailed: detailed)
+            let count = detailed ? 48 : 24
+            if poweredOff {
+                let levels = Array(repeating: LevelSmoother.offLevel, count: count)
+                VisualizerRenderer.draw(context, size: size, levels: levels, time: 0.6,
+                                        style: .sphere, palette: .poweredOff, detailed: detailed)
+            } else {
+                let levels = VisualizerRenderer.staticLevels(seed: seed, count: count)
+                VisualizerRenderer.draw(context, size: size, levels: levels, time: Double(seed % 1000) / 37,
+                                        style: style, palette: VisualizerPalette(seed: seed), detailed: detailed)
+            }
         }
     }
 }

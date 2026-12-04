@@ -27,7 +27,12 @@ enum LyricsService {
         if !refresh, let data = try? Data(contentsOf: file), let cached = try? JSONDecoder().decode(Lyrics.self, from: data) {
             return cached
         }
-        var found = await fetchExact(track) ?? await search(track) ?? Lyrics(synced: [], plain: nil)
+        var found = Lyrics(synced: [], plain: nil)
+        if let exact = await fetchExact(track) {
+            found = exact
+        } else if let searched = await search(track) {
+            found = searched
+        }
         found.synced.sort { $0.time < $1.time }
         if let data = try? JSONEncoder().encode(found) { try? data.write(to: file, options: .atomic) }
         return found
@@ -40,9 +45,9 @@ enum LyricsService {
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
         request.setValue("Vela music player (personal use)", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return try? JSONSerialization.jsonObject(with: data)
+        guard let result = try? await URLSession.shared.data(for: request),
+              (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: result.0)
     }
 
     private static func fetchExact(_ track: Track) async -> Lyrics? {

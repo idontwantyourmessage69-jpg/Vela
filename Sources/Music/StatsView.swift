@@ -778,21 +778,12 @@ struct BucketChart: View {
                     Rectangle()
                         .fill(Color.clear)
                         .contentShape(Rectangle())
-                        // Tap a bar to read it (tap it again to clear). A quick swipe still scrolls the page.
+                        // Tap a bar to read it (tap it again to clear). Only a tap: no drag gesture,
+                        // so swiping across a chart always scrolls the page.
                         .onTapGesture(coordinateSpace: .local) { location in
                             let label = label(at: location, proxy: proxy, geo: geo)
                             selected = (label == selected) ? nil : label
                         }
-                        // Or touch and hold, then slide along the bars.
-                        .gesture(
-                            LongPressGesture(minimumDuration: 0.3)
-                                .sequenced(before: DragGesture(minimumDistance: 0))
-                                .onChanged { value in
-                                    if case .second(true, let drag?) = value {
-                                        selected = label(at: drag.location, proxy: proxy, geo: geo)
-                                    }
-                                }
-                        )
                 }
             }
             .frame(height: height)
@@ -801,7 +792,7 @@ struct BucketChart: View {
 
     private var readout: String {
         guard let selected, let bucket = buckets.first(where: { $0.label == selected }) else {
-            return "Tap a bar, or touch and hold to slide"
+            return "Tap a bar for details"
         }
         return "\(bucket.label): \(StatsFormat.minutes(bucket.minutes))"
     }

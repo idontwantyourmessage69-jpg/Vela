@@ -15,12 +15,18 @@ struct VelaApp: App {
         _player = StateObject(wrappedValue: PlayerController(library: library, history: history))
     }
 
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(library)
                 .environmentObject(player)
                 .environmentObject(history)
+                .onChange(of: scenePhase) { phase in
+                    // Remember the queue and position whenever Vela leaves the screen.
+                    if phase != .active { player.saveSession() }
+                }
                 .preferredColorScheme(.dark)
         }
     }

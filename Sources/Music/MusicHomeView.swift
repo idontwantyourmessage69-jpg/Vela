@@ -9,6 +9,7 @@ final class MusicUIState: ObservableObject {
     @Published var confirmDelete: TrackSelection?
     /// True while a list is in Select mode; the mini player steps aside so the selection bar isn't covered.
     @Published var isSelecting = false
+    @Published var songInfo: Track?
     /// Opens Watch on YouTube search results for a query.
     var searchYouTube: ((String) -> Void)?
 }
@@ -34,8 +35,8 @@ struct MusicHomeView: View {
             MusicTab(title: "Songs") { SongsView() }
                 .tabItem { Label("Songs", systemImage: "music.note") }
                 .tag(ListenTab.songs)
-            MusicTab(title: "Albums") { AlbumsView() }
-                .tabItem { Label("Albums", systemImage: "square.stack.fill") }
+            MusicTab(title: "Browse") { BrowseView() }
+                .tabItem { Label("Browse", systemImage: "square.stack.fill") }
                 .tag(ListenTab.albums)
             MusicTab(title: "Playlists") { PlaylistsView() }
                 .tabItem { Label("Playlists", systemImage: "music.note.list") }
@@ -47,6 +48,7 @@ struct MusicHomeView: View {
         }
         .onChange(of: tab) { newTab in
             guard newTab == .vela else { return }
+            Haptics.tap()
             tab = .songs
             onExit()
         }
@@ -65,6 +67,9 @@ struct MusicHomeView: View {
         }
         .sheet(item: $ui.editTracks) { selection in
             EditTracksSheet(tracks: selection.tracks)
+        }
+        .sheet(item: $ui.songInfo) { track in
+            SongInfoSheet(track: track)
         }
         .confirmationDialog(
             deleteTitle,
@@ -108,26 +113,91 @@ struct MusicTab<Content: View>: View {
     }
 }
 
-/// Artwork style (3D visualizer vs cover art) and visualizer shape.
+/// Top-left gear: opens Listen's settings.
 struct DisplayMenu: View {
-    @AppStorage("artMode") private var artMode: ArtMode = .visualizer
-    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
+    @State private var showSettings = false
 
     var body: some View {
-        Menu {
-            Section("Artwork") {
-                Picker("Artwork", selection: $artMode) {
-                    ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
-                }
-            }
-            Section("Visualizer Shape") {
-                Picker("Visualizer Shape", selection: $visualizerStyle) {
-                    ForEach(VisualizerStyle.allCases) { Text($0.label).tag($0) }
-                }
-            }
-        } label: {
-            Image(systemName: "cube.transparent")
+        Button { showSettings = true } label: {
+            Image(systemName: "gearshape")
         }
+        .accessibilityLabel("Settings")
+        .sheet(isPresented: $showSettings) {
+            ListenSettingsSheet()
+        }
+    }
+}
+
+/// Listen's settings: look, library details, and lyrics.
+struct ListenSettingsSheet: View {
+    @EnvironmentObject private var library: MusicLibrary
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("artMode") private var artMode: ArtMode = .visualizer
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
+    @AppStorage("autoDetails") private var autoDetails = true
+    @State private var lastResult: String?
+
+    var body: some View {
+        let missing = library.tracks.filter { $0.album == "Unknown Album" && $0.detailsChecked != true }
+        NavigationStack {
+            Form {
+                Section("Look") {
+                    Picker("Artwork", selection: $artMode) {
+                        ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    Picker("Visualizer Shape", selection: $visualizerStyle) {
+                        ForEach(VisualizerStyle.allCases) { Text($0.label).tag($0) }
+                    }
+                }
+
+                Section {
+                    Toggle("Fill In Details Automatically", isOn: $autoDetails)
+                    Button {
+                        Task {
+                            let ids = library.tracks.filter { $0.album == "Unknown Album" }.map(\.id)
+                            let updated = await library.fillDetails(for: ids, onlyMissing: false)
+                            lastResult = "Updated \(updated) of \(ids.count) song\(ids.count == 1 ? "" : "s")."
+                        }
+                    } label: {
+                        HStack {
+                            Label("Fill In Missing Details Now", systemImage: "wand.and.stars")
+                            Spacer()
+                            if let progress = library.detailsProgress {
+                                Text("\(progress.done)/\(progress.total)")
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(library.detailsProgress != nil)
+                } header: {
+                    Text("Song Details")
+                } footer: {
+                    Text((lastResult.map { $0 + " " } ?? "")
+                         + "Looks songs without an album up in Apple's music catalogue and fills in album, artist, track number, year and cover art. "
+                         + "\(missing.count) song\(missing.count == 1 ? " hasn't" : "s haven't") been looked up yet. "
+                         + "Songs that aren't found keep their details; long-press an album or use Edit Info to try again.")
+                }
+
+                Section {
+                    LabeledContent("Lyrics", value: "LRCLIB")
+                    LabeledContent("Song details", value: "Apple iTunes Search")
+                } header: {
+                    Text("Sources")
+                } footer: {
+                    Text("Lyrics and details are fetched when needed and kept on your phone.")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .tint(.listenAccent)
     }
 }
 
@@ -531,12 +601,13 @@ struct AlbumGroupRow: View {
                 .foregroundStyle(.tertiary)
                 .rotationEffect(.degrees(isExpanded ? 90 : 0))
             if !selecting {
-                quickButton("play.fill", label: "Play album") { player.play(album.tracks, startAt: 0, shuffled: false) }
-                quickButton("shuffle", label: "Shuffle album") { player.play(album.tracks, shuffled: true) }
+                quickButton("play.fill", label: "Play album") { Haptics.tap(); player.play(album.tracks, startAt: 0, shuffled: false) }
+                quickButton("shuffle", label: "Shuffle album") { Haptics.tap(); player.play(album.tracks, shuffled: true) }
             }
         }
         .contentShape(Rectangle())
         .onTapGesture { onToggle() }
+        .contextMenu { AlbumMenu(album: album) }
     }
 
     private func quickButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -656,6 +727,7 @@ struct AlbumsView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .contextMenu { AlbumMenu(album: album) }
                 }
             }
             .padding(16)
@@ -932,6 +1004,11 @@ struct EditTracksSheet: View {
     @State private var artist: String
     @State private var album: String
     @State private var number: String
+    @State private var year: String
+    @State private var lookingUp = false
+    @State private var lookupNote: String?
+    /// Cover art found by Look Up, applied on Save.
+    @State private var foundArtwork: URL?
 
     init(tracks: [Track]) {
         self.tracks = tracks
@@ -942,6 +1019,8 @@ struct EditTracksSheet: View {
         _artist = State(initialValue: artists.count == 1 ? artists.first! : "")
         _album = State(initialValue: albums.count == 1 ? albums.first! : "")
         _number = State(initialValue: single ? (tracks[0].trackNumber.map { String($0) } ?? "") : "")
+        let years = Set(tracks.map(\.year))
+        _year = State(initialValue: years.count == 1 ? (tracks[0].year.map { String($0) } ?? "") : "")
     }
 
     private var single: Bool { tracks.count == 1 }
@@ -961,6 +1040,11 @@ struct EditTracksSheet: View {
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
                         }
+                    }
+                    LabeledContent("Year") {
+                        TextField(Set(tracks.map(\.year)).count > 1 ? "Mixed" : "None", text: $year)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
                     }
                 } footer: {
                     Text(single
@@ -983,6 +1067,21 @@ struct EditTracksSheet: View {
                 }
 
                 if single {
+                    Section {
+                        Button {
+                            Task { await lookUp() }
+                        } label: {
+                            HStack {
+                                Label("Look Up Details", systemImage: "wand.and.stars")
+                                Spacer()
+                                if lookingUp { ProgressView() }
+                            }
+                        }
+                        .disabled(lookingUp)
+                    } footer: {
+                        Text(lookupNote ?? "Finds the album, track number, year and cover art in Apple's music catalogue. Check the fields, then Save.")
+                    }
+
                     Section("Source") {
                         Text(tracks[0].remoteVideoID.map { "Streams from YouTube (video \($0))" } ?? tracks[0].fileName)
                             .font(.footnote)
@@ -1029,7 +1128,35 @@ struct EditTracksSheet: View {
             edits.setTrackNumber = true
             edits.trackNumber = Int(number.trimmingCharacters(in: .whitespaces))
         }
+        let typedYear = year.trimmingCharacters(in: .whitespaces)
+        if single || !typedYear.isEmpty {
+            edits.setYear = true
+            edits.year = Int(typedYear)
+        }
         library.update(Set(tracks.map(\.id)), with: edits)
+        if let foundArtwork, single {
+            let id = tracks[0].id
+            Task { await library.setArtwork(from: foundArtwork, for: id) }
+        }
         dismiss()
+    }
+
+    private func lookUp() async {
+        lookingUp = true
+        defer { lookingUp = false }
+        var probe = tracks[0]
+        probe.title = title.isEmpty ? probe.title : title
+        probe.artist = artist.isEmpty ? probe.artist : artist
+        guard let match = await library.lookUpDetails(for: probe) else {
+            lookupNote = "No confident match found. Try correcting the title or artist first."
+            return
+        }
+        title = match.title
+        artist = match.artist
+        album = match.album
+        number = match.trackNumber.map { String($0) } ?? number
+        year = match.year.map { String($0) } ?? year
+        foundArtwork = match.artworkURL
+        lookupNote = "Found \u{201C}\(match.album)\u{201D}" + (match.artworkURL != nil ? " with cover art." : ".") + " Tap Save to keep it."
     }
 }

@@ -5,7 +5,7 @@ import SwiftUI
 /// Plays the queue, keeps lock-screen / Control Center info current, and
 /// answers headphone and remote controls.
 final class PlayerController: ObservableObject {
-    enum RepeatMode { case off, all, one }
+    enum RepeatMode: String, Codable { case off, all, one }
 
     @Published private(set) var queue: [Track] = []
     @Published private(set) var index: Int?
@@ -82,8 +82,69 @@ final class PlayerController: ObservableObject {
     private func tickSession() {
         let now = Date()
         defer { lastTick = now }
+        if isPlaying, now.timeIntervalSince(lastSessionSave) > 15 { saveSession() }
         guard isPlaying, session != nil, let last = lastTick else { return }
         session?.seconds += min(1, now.timeIntervalSince(last))
+    }
+
+    // MARK: Resume where you left off
+
+    private struct SavedSession: Codable {
+        var queue: [UUID]
+        var unshuffled: [UUID]
+        var currentID: UUID?
+        var position: Double
+        var shuffle: Bool
+        var repeatMode: RepeatMode
+    }
+
+    private static let sessionFile: URL = {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Vela", isDirectory: true)
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        return support.appendingPathComponent("session.json")
+    }()
+
+    private var lastSessionSave = Date.distantPast
+    /// Position to jump to once a restored song is ready.
+    private var pendingSeek: Double?
+
+    /// Remembers the queue, song, position, shuffle and repeat so Vela reopens where you left off.
+    func saveSession() {
+        lastSessionSave = Date()
+        guard !queue.isEmpty else {
+            try? FileManager.default.removeItem(at: Self.sessionFile)
+            return
+        }
+        let saved = SavedSession(queue: queue.map(\.id), unshuffled: unshuffled.map(\.id), currentID: current?.id,
+                                 position: currentTime, shuffle: shuffleOn, repeatMode: repeatMode)
+        if let data = try? JSONEncoder().encode(saved) {
+            try? data.write(to: Self.sessionFile, options: .atomic)
+        }
+    }
+
+    /// Puts back the last session, paused at the same spot.
+    private func restoreSession() {
+        guard let data = try? Data(contentsOf: Self.sessionFile),
+              let saved = try? JSONDecoder().decode(SavedSession.self, from: data) else { return }
+        let restored = saved.queue.compactMap { library.track($0) }
+        guard !restored.isEmpty else { return }
+        queue = restored
+        let original = saved.unshuffled.compactMap { library.track($0) }
+        unshuffled = original.isEmpty ? restored : original
+        shuffleOn = saved.shuffle
+        repeatMode = saved.repeatMode
+        let i = saved.currentID.flatMap { id in restored.firstIndex(where: { $0.id == id }) } ?? 0
+        pendingSeek = saved.position > 1 ? saved.position : nil
+        load(i, autoplay: false)
+        currentTime = saved.position
+        saveSession()
+    }
+
+    /// Exact playback position (for lyrics timing; `currentTime` only updates twice a second).
+    var preciseTime: Double {
+        let t = player.currentTime().seconds
+        return t.isFinite ? t : currentTime
     }
 
     init(library: MusicLibrary, history: ListeningHistory) {
@@ -92,6 +153,7 @@ final class PlayerController: ObservableObject {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         observePlayer()
         configureRemoteCommands()
+        restoreSession()
     }
 
     deinit {
@@ -151,6 +213,7 @@ final class PlayerController: ObservableObject {
 
     func pause() {
         player.pause()
+        saveSession()
     }
 
     func next() {
@@ -210,6 +273,7 @@ final class PlayerController: ObservableObject {
         case .all: repeatMode = .one
         case .one: repeatMode = .off
         }
+        saveSession()
     }
 
     // MARK: - Queue editing
@@ -264,6 +328,7 @@ final class PlayerController: ObservableObject {
         duration = 0
         status = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        saveSession()
     }
 
     // MARK: - Internals
@@ -278,6 +343,7 @@ final class PlayerController: ObservableObject {
         currentTime = 0
         duration = track.duration
         status = nil
+        defer { saveSession() }
 
         if let videoID = track.remoteVideoID {
             // Already fetched and converted: play the cached file.
@@ -341,6 +407,15 @@ final class PlayerController: ObservableObject {
     private func start(_ item: AVPlayerItem, autoplay: Bool, tap: Bool, cachedVideoID: String? = nil) {
         // Report playback failures instead of sitting silently.
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            if item.status == .readyToPlay {
+                // A restored session: jump to where it was left off.
+                DispatchQueue.main.async {
+                    guard let self, self.player.currentItem === item, let target = self.pendingSeek else { return }
+                    self.pendingSeek = nil
+                    self.seek(to: target)
+                }
+                return
+            }
             guard item.status == .failed else { return }
             let message = item.error?.localizedDescription ?? "unknown error"
             DispatchQueue.main.async {

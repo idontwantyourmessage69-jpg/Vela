@@ -90,6 +90,7 @@ final class MusicLibrary: ObservableObject {
             if let artist = edits.artist.nonEmpty { tracks[i].artist = artist }
             if let album = edits.album.nonEmpty { tracks[i].album = album }
             if edits.setTrackNumber { tracks[i].trackNumber = edits.trackNumber }
+            if edits.setYear { tracks[i].year = edits.year }
         }
         save()
     }
@@ -131,11 +132,80 @@ final class MusicLibrary: ObservableObject {
         if !missing.isEmpty { removeEntries(Set(missing.map(\.id))) }
 
         let known = Set(tracks.map(\.fileName))
+        var added: [Track] = []
         for relativePath in found where !known.contains(relativePath) {
             let track = await makeTrack(relativePath: relativePath)
             tracks.append(track)
+            added.append(track)
         }
         save()
+
+        // Songs saved from YouTube usually lack album details: look them up in the background.
+        let autoDetails = UserDefaults.standard.object(forKey: "autoDetails") as? Bool ?? true
+        let needDetails = added.filter { $0.isFromYouTube && $0.album == "Unknown Album" }.map(\.id)
+        if autoDetails && !needDetails.isEmpty {
+            Task { await self.fillDetails(for: needDetails, onlyMissing: true) }
+        }
+    }
+
+    // MARK: - Song details lookup
+
+    /// Progress of a details lookup in progress (for the Settings screen).
+    @Published private(set) var detailsProgress: (done: Int, total: Int)?
+
+    /// Looks songs up in Apple's catalogue and fills in title, artist, album, track number, year and
+    /// cover art. `onlyMissing` skips songs that already have an album or were already checked.
+    /// Returns how many songs were updated.
+    @MainActor
+    @discardableResult
+    func fillDetails(for ids: [UUID], onlyMissing: Bool) async -> Int {
+        guard detailsProgress == nil else { return 0 }
+        var updated = 0
+        detailsProgress = (0, ids.count)
+        for (n, id) in ids.enumerated() {
+            detailsProgress = (n, ids.count)
+            guard let track = byID[id] else { continue }
+            if onlyMissing && (track.detailsChecked == true || track.album != "Unknown Album") { continue }
+
+            if let match = await MetadataLookup.find(title: track.title, artist: track.artist, duration: track.duration),
+               let i = tracks.firstIndex(where: { $0.id == id }) {
+                tracks[i].title = match.title
+                tracks[i].artist = match.artist
+                tracks[i].album = match.album
+                tracks[i].trackNumber = match.trackNumber
+                tracks[i].year = match.year
+                if let art = match.artworkURL,
+                   let data = try? await URLSession.shared.data(from: art).0,
+                   let jpeg = MetadataReader.thumbnail(from: data),
+                   (try? jpeg.write(to: artworkURL(id), options: .atomic)) != nil,
+                   let j = tracks.firstIndex(where: { $0.id == id }) {
+                    tracks[j].hasArtwork = true
+                    artworkCache.removeObject(forKey: id.uuidString as NSString)
+                }
+                updated += 1
+            }
+            if let i = tracks.firstIndex(where: { $0.id == id }) { tracks[i].detailsChecked = true }
+        }
+        detailsProgress = nil
+        save()
+        return updated
+    }
+
+    /// Downloads cover art and makes it the song's artwork.
+    @MainActor
+    func setArtwork(from url: URL, for id: UUID) async {
+        guard let data = try? await URLSession.shared.data(from: url).0,
+              let jpeg = MetadataReader.thumbnail(from: data),
+              (try? jpeg.write(to: artworkURL(id), options: .atomic)) != nil,
+              let i = tracks.firstIndex(where: { $0.id == id }) else { return }
+        artworkCache.removeObject(forKey: id.uuidString as NSString)
+        tracks[i].hasArtwork = true
+        save()
+    }
+
+    /// One song's best match, without changing anything (for Edit Info's "Look Up" button).
+    func lookUpDetails(for track: Track) async -> MetadataLookup.Match? {
+        await MetadataLookup.find(title: track.title, artist: track.artist, duration: track.duration)
     }
 
     /// Copies picked files into Documents/Music, then rescans.

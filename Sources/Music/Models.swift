@@ -16,6 +16,9 @@ struct Track: Identifiable, Codable, Hashable {
     var likedAt: Date?
     /// Set for songs linked from Watch: they stream from YouTube instead of a file (fileName is empty).
     var remoteVideoID: String?
+    var year: Int?
+    /// The automatic details lookup has already looked at this song (so it isn't asked again).
+    var detailsChecked: Bool?
 
     var isLiked: Bool { likedAt != nil }
     var isStream: Bool { remoteVideoID != nil }
@@ -30,6 +33,8 @@ struct TrackEdits {
     var album: String?
     var setTrackNumber = false
     var trackNumber: Int?
+    var setYear = false
+    var year: Int?
 }
 
 struct Playlist: Identifiable, Codable, Hashable {
@@ -86,6 +91,19 @@ struct SeededRandom {
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         z ^= z >> 31
         return Double(z >> 11) / Double(1 << 53)
+    }
+}
+
+/// Identifies an artist page to open.
+struct ArtistRef: Identifiable {
+    let name: String
+    var id: String { name.lowercased() }
+}
+
+/// Light tap feedback for buttons.
+enum Haptics {
+    static func tap() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 }
 

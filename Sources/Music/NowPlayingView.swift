@@ -8,8 +8,11 @@ struct NowPlayingView: View {
     @AppStorage("artMode") private var artMode: ArtMode = .visualizer
     @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
     @State private var showQueue = false
+    @State private var showLyrics = false
     @State private var addTarget: TrackSelection?
     @State private var editTarget: TrackSelection?
+    @State private var artistTarget: ArtistRef?
+    @State private var infoTarget: Track?
 
     var body: some View {
         Group {
@@ -32,6 +35,20 @@ struct NowPlayingView: View {
         .sheet(item: $editTarget) { selection in
             EditTracksSheet(tracks: selection.tracks)
         }
+        .sheet(item: $artistTarget) { ref in
+            NavigationStack {
+                ArtistDetailView(artist: ref.name)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { artistTarget = nil }
+                        }
+                    }
+            }
+            .tint(.listenAccent)
+        }
+        .sheet(item: $infoTarget) { track in
+            SongInfoSheet(track: track)
+        }
     }
 
     private func content(for track: Track) -> some View {
@@ -41,6 +58,15 @@ struct NowPlayingView: View {
             Group {
                 if showQueue {
                     QueueList()
+                } else if showLyrics {
+                    ZStack {
+                        if artMode == .visualizer {
+                            LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id))
+                                .opacity(0.28)
+                                .allowsHitTesting(false)
+                        }
+                        LyricsView(track: track)
+                    }
                 } else if artMode == .visualizer {
                     // Tap to switch between the ring and the sphere.
                     LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id))
@@ -64,13 +90,25 @@ struct NowPlayingView: View {
                     Text(track.title)
                         .font(.title2.bold())
                         .lineLimit(1)
-                    Text(player.status ?? track.artist)
-                        .font(player.status == nil ? .title3 : .subheadline)
-                        .foregroundStyle(player.status == nil ? Color.secondary : Color.watchAccent)
-                        .lineLimit(2)
+                    if let status = player.status {
+                        Text(status)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.watchAccent)
+                            .lineLimit(2)
+                    } else {
+                        // Tap the artist to open their page.
+                        Button { artistTarget = ArtistRef(name: track.artist) } label: {
+                            Text(track.artist)
+                                .font(.title3)
+                                .foregroundStyle(Color.secondary)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 Spacer(minLength: 8)
                 Button {
+                    Haptics.tap()
                     library.toggleLike([track.id])
                 } label: {
                     Image(systemName: track.isLiked ? "heart.fill" : "heart")
@@ -94,13 +132,29 @@ struct NowPlayingView: View {
                     .frame(width: 44, height: 44)
                 Spacer()
                 Button {
-                    withAnimation(.easeInOut(duration: 0.25)) { showQueue.toggle() }
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        showLyrics.toggle()
+                        if showLyrics { showQueue = false }
+                    }
+                } label: {
+                    Image(systemName: "quote.bubble")
+                        .font(.title3)
+                        .foregroundStyle(showLyrics ? Color.listenAccent : Color.secondary)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Lyrics")
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        showQueue.toggle()
+                        if showQueue { showLyrics = false }
+                    }
                 } label: {
                     Image(systemName: "list.bullet")
                         .font(.title3)
                         .foregroundStyle(showQueue ? Color.listenAccent : Color.secondary)
                         .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel("Up Next")
             }
             .padding(.top, 12)
             .padding(.bottom, 8)
@@ -117,7 +171,7 @@ struct NowPlayingView: View {
             }
             Spacer()
             VStack(spacing: 1) {
-                Text(showQueue ? "Up Next" : "Now Playing")
+                Text(showQueue ? "Up Next" : showLyrics ? "Lyrics" : "Now Playing")
                     .font(.caption.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.secondary)
@@ -132,6 +186,12 @@ struct NowPlayingView: View {
                 }
                 Button { editTarget = TrackSelection(tracks: [track]) } label: {
                     Label("Edit Info…", systemImage: "pencil")
+                }
+                Button { infoTarget = track } label: {
+                    Label("Song Info", systemImage: "info.circle")
+                }
+                Button { artistTarget = ArtistRef(name: track.artist) } label: {
+                    Label("Go to Artist", systemImage: "music.mic")
                 }
                 Picker("Artwork", selection: $artMode) {
                     ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
@@ -178,32 +238,32 @@ struct NowPlayingView: View {
 
     private var transport: some View {
         HStack {
-            Button { player.toggleShuffle() } label: {
+            Button { Haptics.tap(); player.toggleShuffle() } label: {
                 Image(systemName: "shuffle")
                     .font(.title3)
                     .foregroundStyle(player.shuffleOn ? Color.listenAccent : Color.secondary)
                     .frame(width: 44, height: 44)
             }
             Spacer()
-            Button { player.previous() } label: {
+            Button { Haptics.tap(); player.previous() } label: {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 30))
                     .frame(width: 60, height: 60)
             }
             Spacer()
-            Button { player.togglePlayPause() } label: {
+            Button { Haptics.tap(); player.togglePlayPause() } label: {
                 Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 76))
                     .symbolRenderingMode(.hierarchical)
             }
             Spacer()
-            Button { player.next() } label: {
+            Button { Haptics.tap(); player.next() } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 30))
                     .frame(width: 60, height: 60)
             }
             Spacer()
-            Button { player.cycleRepeat() } label: {
+            Button { Haptics.tap(); player.cycleRepeat() } label: {
                 Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                     .font(.title3)
                     .foregroundStyle(player.repeatMode == .off ? Color.secondary : Color.listenAccent)

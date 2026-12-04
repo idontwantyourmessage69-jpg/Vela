@@ -236,6 +236,9 @@ struct TrackItem: View {
         Button { ui.editTracks = TrackSelection(tracks: [track]) } label: {
             Label("Edit Info…", systemImage: "pencil")
         }
+        Button { ui.songInfo = track } label: {
+            Label("Song Info", systemImage: "info.circle")
+        }
         if let onRemove {
             Button(role: .destructive) { onRemove() } label: {
                 Label("Remove from Playlist", systemImage: "minus.circle")
@@ -254,8 +257,8 @@ struct PlayShuffleHeader: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            pill("Play", symbol: "play.fill") { player.play(tracks, startAt: 0, shuffled: false) }
-            pill("Shuffle", symbol: "shuffle") { player.play(tracks, shuffled: true) }
+            pill("Play", symbol: "play.fill") { Haptics.tap(); player.play(tracks, startAt: 0, shuffled: false) }
+            pill("Shuffle", symbol: "shuffle") { Haptics.tap(); player.play(tracks, shuffled: true) }
         }
         .disabled(tracks.isEmpty)
         .listRowSeparator(.hidden)
@@ -303,7 +306,7 @@ struct MiniPlayerBar: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Button { player.previous() } label: {
+                Button { Haptics.tap(); player.previous() } label: {
                     Image(systemName: "backward.fill")
                         .font(.title3)
                         .frame(width: 36, height: 40)
@@ -311,14 +314,14 @@ struct MiniPlayerBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Previous")
-                Button { player.togglePlayPause() } label: {
+                Button { Haptics.tap(); player.togglePlayPause() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title3)
                         .frame(width: 36, height: 40)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                Button { player.next() } label: {
+                Button { Haptics.tap(); player.next() } label: {
                     Image(systemName: "forward.fill")
                         .font(.title3)
                         .frame(width: 36, height: 40)

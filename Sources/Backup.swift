@@ -43,7 +43,7 @@ enum BackupManager {
             } else if let number = value as? NSNumber {
                 if CFGetTypeID(number) == CFBooleanGetTypeID() {
                     result[key] = .bool(number.boolValue)
-                } else if CFNumberIsFloatType(number) {
+                } else if CFNumberIsFloatType(number as CFNumber) {
                     result[key] = .double(number.doubleValue)
                 } else {
                     result[key] = .int(number.intValue)
@@ -54,6 +54,7 @@ enum BackupManager {
     }
 
     /// Writes a backup into the Backups folder and returns it.
+    @MainActor
     static func makeBackup(library: MusicLibrary, history: ListeningHistory) async throws -> URL {
         library.flush()
         let snapshot = library.snapshot

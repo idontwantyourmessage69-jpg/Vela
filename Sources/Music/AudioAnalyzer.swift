@@ -139,7 +139,7 @@ enum AudioAnalyzer {
         let n: Int
         private let log2n: vDSP_Length
         private let setup: FFTSetup
-        private var window: [Float]
+        private let window: [Float]
         private var windowed: [Float]
         private var real: [Float]
         private var imag: [Float]
@@ -149,8 +149,9 @@ enum AudioAnalyzer {
             log2n = vDSP_Length(log2(Double(n)).rounded())
             guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return nil }
             self.setup = setup
-            window = [Float](repeating: 0, count: n)
-            vDSP_hann_window(&window, vDSP_Length(n), Int32(vDSP_HANN_NORM))
+            var hann = [Float](repeating: 0, count: n)
+            vDSP_hann_window(&hann, vDSP_Length(n), Int32(vDSP_HANN_NORM))
+            window = hann
             windowed = [Float](repeating: 0, count: n)
             real = [Float](repeating: 0, count: n / 2)
             imag = [Float](repeating: 0, count: n / 2)

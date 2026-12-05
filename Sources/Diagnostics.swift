@@ -56,6 +56,9 @@ enum Diagnostics {
 /// Disk space used by a folder.
 enum StorageUsage {
     static func size(of url: URL, excluding excluded: [URL] = []) -> Int64 {
+        if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .totalFileAllocatedSizeKey]), values.isDirectory == false {
+            return Int64(values.totalFileAllocatedSize ?? 0)
+        }
         let skip = Set(excluded.map { $0.resolvingSymlinksInPath().path })
         guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isDirectoryKey]) else { return 0 }
         var total: Int64 = 0

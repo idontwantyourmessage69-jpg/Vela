@@ -42,6 +42,7 @@ struct VelaApp: App {
 enum AppMode: String {
     case video
     case music
+    case browse
 }
 
 struct RootView: View {
@@ -49,6 +50,8 @@ struct RootView: View {
     @State private var mode: AppMode?
     /// Watch's page, created the first time Watch opens and kept while switching modes.
     @State private var watchModel: WatchModel?
+    /// Browse's page, kept the same way.
+    @State private var browseModel: BrowseModel?
     @AppStorage("theme") private var theme: AppTheme = .vela
     @ObservedObject private var router = NotificationRouter.shared
 
@@ -57,12 +60,21 @@ struct RootView: View {
             switch mode {
             case .none:
                 LauncherView { picked in
-                    if picked == .video { openWatch(nil) } else { switchTo(picked) }
+                    switch picked {
+                    case .video: openWatch(nil)
+                    case .browse: openBrowse()
+                    case .music: switchTo(.music)
+                    }
                 }
                 .transition(.opacity)
             case .video?:
                 if let watchModel {
                     VideoHomeView(model: watchModel, onExit: backToLauncher)
+                        .transition(.move(edge: .trailing))
+                }
+            case .browse?:
+                if let browseModel {
+                    BrowseView(model: browseModel, onExit: backToLauncher)
                         .transition(.move(edge: .trailing))
                 }
             case .music?:
@@ -100,6 +112,16 @@ struct RootView: View {
             watchModel = WatchModel(start: url)
         }
         switchTo(.video)
+    }
+
+    private func openBrowse() {
+        if browseModel == nil {
+            let model = BrowseModel()
+            // YouTube links from Browse open in Watch.
+            model.onOpenYouTube = { url in openWatch(url) }
+            browseModel = model
+        }
+        switchTo(.browse)
     }
 
     private func switchTo(_ target: AppMode) {

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LauncherView: View {
     let onPick: (AppMode) -> Void
+    @AppStorage("orbEnabled") private var orbEnabled = true
 
     var body: some View {
         ZStack {
@@ -11,17 +12,29 @@ struct LauncherView: View {
             )
             .ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
                 Spacer(minLength: 24)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Vela")
-                        .font(.system(size: 44, weight: .heavy, design: .rounded))
-                    Text("What are we doing?")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Vela")
+                            .font(.system(size: 44, weight: .heavy, design: .rounded))
+                        if orbEnabled {
+                            OrbStatusLine()
+                        } else {
+                            Text("What are we doing?")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if orbEnabled {
+                        LauncherOrb()
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
-                .padding(.bottom, 12)
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: orbEnabled)
+                .padding(.bottom, 8)
 
                 ModeCard(
                     title: "Watch",
@@ -36,6 +49,13 @@ struct LauncherView: View {
                     symbol: "music.note",
                     colors: [Color.listenAccent, Color.listenAccent.opacity(0.55)]
                 ) { onPick(.music) }
+
+                ModeCard(
+                    title: "Browse",
+                    subtitle: "Any website, without the ads",
+                    symbol: "safari.fill",
+                    colors: [Color.browseAccent, Color.browseAccent.opacity(0.55)]
+                ) { onPick(.browse) }
 
                 Spacer()
 
@@ -90,7 +110,7 @@ private struct ModeCard: View {
             }
             .foregroundStyle(.white)
             .padding(20)
-            .frame(maxWidth: .infinity, minHeight: 120)
+            .frame(maxWidth: .infinity, minHeight: 104)
             .background(
                 LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
                 in: RoundedRectangle(cornerRadius: 26, style: .continuous)

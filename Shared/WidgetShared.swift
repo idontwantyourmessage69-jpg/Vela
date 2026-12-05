@@ -49,6 +49,7 @@ enum WidgetCommand: String {
 enum WidgetShared {
     static let nowPlayingKind = "VelaNowPlaying"
     static let quickPlayKind = "VelaQuickPlay"
+    static let orbKind = "VelaOrb"
     static let fallbackGroup = "group.com.vela.app"
 
     /// Inside the widget, the app's own bundle is two folders up (Vela.app/PlugIns/VelaWidget.appex).
@@ -98,6 +99,12 @@ enum WidgetShared {
     static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) }
     static var stateURL: URL? { container?.appendingPathComponent("NowPlaying.json") }
     static var artworkURL: URL? { container?.appendingPathComponent("NowPlaying.jpg") }
+    static var orbURL: URL? { container?.appendingPathComponent("Orb.json") }
+
+    static func readOrb() -> OrbWidgetState? {
+        guard let url = orbURL, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(OrbWidgetState.self, from: data)
+    }
     /// The widget stamps this each time it draws, so the app can tell the two are connected.
     static var widgetSeenURL: URL? { container?.appendingPathComponent("WidgetSeen.txt") }
 

@@ -16,6 +16,9 @@ struct NowPlayingView: View {
     @State private var showEqualizer = false
     @State private var showShuffleSettings = false
     @AppStorage("beatHaptics") private var beatHaptics = false
+    @AppStorage("orbEnabled") private var orbEnabled = true
+    @AppStorage("orbNowPlaying") private var orbNowPlaying = true
+    private var showNowPlayingOrb: Bool { orbEnabled && orbNowPlaying }
 
     var body: some View {
         Group {
@@ -108,6 +111,12 @@ struct NowPlayingView: View {
                 }
             }
             .frame(maxHeight: .infinity)
+            .overlay(alignment: .bottomLeading) {
+                if showNowPlayingOrb && !showQueue && !showLyrics {
+                    NowPlayingOrb(track: track)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
 
             HStack {
                 VStack(alignment: .leading, spacing: 4) {

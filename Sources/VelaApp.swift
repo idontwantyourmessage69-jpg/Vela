@@ -31,6 +31,7 @@ struct VelaApp: App {
                         library.flush()
                         RecapReminder.refresh(history: history, library: library)
                         WidgetBridge.shared.update(player: player, library: library)
+                        OrbWidgetBridge.update(history: history, library: library)
                     }
                 }
                 .preferredColorScheme(.dark)
@@ -54,6 +55,9 @@ struct RootView: View {
     @State private var browseModel: BrowseModel?
     @AppStorage("theme") private var theme: AppTheme = .vela
     @ObservedObject private var router = NotificationRouter.shared
+    /// A locked section is open and waiting for Face ID.
+    @State private var needsUnlock = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -84,6 +88,22 @@ struct RootView: View {
                 .transition(.move(edge: .trailing))
             }
         }
+        // Locked sections stay covered until Face ID says yes (and in the app switcher).
+        .overlay {
+            if let mode, LauncherPrefs.isLocked(mode), needsUnlock || scenePhase != .active {
+                SectionLockView(mode: mode, onUnlocked: {
+                    withAnimation(.easeOut(duration: 0.2)) { needsUnlock = false }
+                }, onBack: {
+                    needsUnlock = false
+                    backToLauncher()
+                })
+                .transition(.opacity)
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            // Leaving Vela locks the section again.
+            if phase == .background, let mode, LauncherPrefs.isLocked(mode) { needsUnlock = true }
+        }
         // A new theme redraws everything in its colours (Watch's page is kept).
         .id(theme)
         // The monthly recap notification was tapped: go to Listen (which opens Stats and the recap).
@@ -92,14 +112,18 @@ struct RootView: View {
         }
         .onOpenURL { url in
             Task {
-                if url.scheme?.lowercased() == "vela" {
+                if url.scheme?.lowercased() == "vela", url.host == "home" {
+                    // The orb widget: just open the launcher.
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = nil }
+                    return
+                } else if url.scheme?.lowercased() == "vela" {
                     // vela://listen: the "Save to Vela" shortcut finished; pick up the new song.
                     await library.refresh()
                 } else {
                     // An audio file shared to Vela ("Open in…" / Share sheet): add it.
                     await library.importFiles([url])
                 }
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = .music }
+                switchTo(.music)
             }
         }
     }
@@ -128,6 +152,7 @@ struct RootView: View {
     }
 
     private func switchTo(_ target: AppMode) {
+        if LauncherPrefs.isLocked(target) && mode != target { needsUnlock = true }
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { mode = target }
     }
 

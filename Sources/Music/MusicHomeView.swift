@@ -146,6 +146,7 @@ struct ListenSettingsSheet: View {
     @AppStorage("beatPulse") private var beatPulse = true
     @AppStorage("widgetArt") private var widgetArt: WidgetPicture = .icon
     @AppStorage("orbEnabled") private var orbEnabled = true
+    @AppStorage("orbNowPlaying") private var orbNowPlaying = true
     private static let lookFooter = """
     Pulse on the Beat locks the visualizer to the song's beat once its tempo is known. \
     The pet orb lives on your listening: it grows with your streak and sleeps when you're away. \
@@ -167,6 +168,9 @@ struct ListenSettingsSheet: View {
                     }
                     Toggle("Pulse on the Beat", isOn: $beatPulse)
                     Toggle("Pet Orb on the Launcher", isOn: $orbEnabled)
+                    if orbEnabled {
+                        Toggle("Pet Orb in Now Playing", isOn: $orbNowPlaying)
+                    }
                     Picker("Battery Saver", selection: $visualizerSaver) {
                         ForEach(VisualizerSaver.allCases) { Text($0.label).tag($0) }
                     }

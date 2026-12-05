@@ -7,6 +7,7 @@ struct VelaWidgets: WidgetBundle {
     var body: some Widget {
         NowPlayingWidget()
         QuickPlayWidget()
+        OrbWidget()
     }
 }
 
@@ -426,5 +427,144 @@ struct QuickPlayView: View {
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.12)))
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+// MARK: - Pet orb
+
+struct OrbEntry: TimelineEntry {
+    let date: Date
+    let state: OrbWidgetState?
+    let playing: Bool
+    /// Moment of its idle animation to draw, so it looks a little different each hour.
+    let pose: Double
+}
+
+struct OrbProvider: TimelineProvider {
+    func placeholder(in context: Context) -> OrbEntry {
+        var stats = OrbStats()
+        stats.streak = 5
+        stats.longestStreak = 9
+        stats.hue = 0.78
+        stats.asleep = false
+        stats.playedToday = true
+        return OrbEntry(date: Date(), state: OrbWidgetState(name: "Wisp", look: "ringed", stats: stats, updated: Date()),
+                        playing: false, pose: 3)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (OrbEntry) -> Void) {
+        if WidgetShared.readOrb() == nil { completion(placeholder(in: context)) } else { completion(entries(from: Date()).first!) }
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<OrbEntry>) -> Void) {
+        completion(Timeline(entries: entries(from: Date()), policy: .atEnd))
+    }
+
+    /// One picture an hour for the next 12 hours; it falls asleep on time even if Vela isn't opened.
+    private func entries(from start: Date) -> [OrbEntry] {
+        let state = WidgetShared.readOrb()
+        let playing = WidgetShared.read()?.isPlaying ?? false
+        return (0..<12).map { hour in
+            let date = start.addingTimeInterval(Double(hour) * 3600)
+            var adjusted = state
+            if let lastHeard = state?.stats.lastHeard {
+                adjusted?.stats.asleep = date.timeIntervalSince(lastHeard) > 36 * 3600
+                adjusted?.stats.playedToday = Calendar.current.isDate(lastHeard, inSameDayAs: date)
+            }
+            return OrbEntry(date: date, state: adjusted, playing: playing && hour == 0, pose: Double(hour) * 1.7 + 0.4)
+        }
+    }
+}
+
+struct OrbWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetShared.orbKind, provider: OrbProvider()) { entry in
+            OrbWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Pet Orb")
+        .description("Your orb: glowing, dancing or asleep, depending on your listening.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct OrbWidgetView: View {
+    let entry: OrbEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var stats: OrbStats { entry.state?.stats ?? OrbStats() }
+    private var name: String { entry.state?.name ?? "Your orb" }
+    private var glow: Color { Color(hue: stats.hue, saturation: stats.asleep ? 0.25 : 0.65, brightness: 1) }
+
+    var body: some View {
+        Group {
+            if entry.state == nil {
+                VStack(spacing: 6) {
+                    Image(systemName: "sparkles").font(.title2).foregroundStyle(.purple)
+                    Text("Open Vela to wake your orb")
+                        .font(.caption.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                }
+            } else if family == .systemMedium {
+                HStack(spacing: 12) {
+                    orb.frame(width: 128, height: 128)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(name).font(.headline)
+                        Text(status).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(2)
+                        Spacer(minLength: 0)
+                        HStack(spacing: 12) {
+                            fact("flame.fill", "\(stats.streak)", "streak")
+                            fact("clock.fill", String(format: "%.0f", stats.totalHours), "hours")
+                        }
+                        Text(stats.stageName.uppercased())
+                            .font(.caption2.weight(.heavy))
+                            .foregroundStyle(glow)
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else {
+                VStack(spacing: 2) {
+                    orb.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Text(name).font(.caption.weight(.bold)).lineLimit(1)
+                    Text(shortStatus).font(.caption2).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .containerBackground(for: .widget) {
+            ZStack {
+                Color(white: 0.04)
+                RadialGradient(colors: [glow.opacity(stats.asleep ? 0.15 : 0.4), .clear],
+                               center: family == .systemMedium ? UnitPoint(x: 0.22, y: 0.5) : UnitPoint(x: 0.5, y: 0.4),
+                               startRadius: 5, endRadius: 140)
+            }
+        }
+        .widgetURL(URL(string: "vela://home"))
+    }
+
+    private var orb: some View {
+        OrbView(stats: stats, look: OrbLook(rawValue: entry.state?.look ?? "") ?? .spark,
+                playing: entry.playing, animated: false, stillTime: entry.pose)
+    }
+
+    private var status: String {
+        if entry.playing { return "\(name) is dancing" }
+        if stats.asleep { return "\(name) is asleep. Play something to wake it." }
+        if stats.streak > 0 { return "\(name) is glowing on a \(stats.streak)-day streak" }
+        return "\(name) is waiting for a song today"
+    }
+
+    private var shortStatus: String {
+        if entry.playing { return "Dancing" }
+        if stats.asleep { return "Asleep" }
+        return stats.streak > 0 ? "\(stats.streak)-day streak" : "Waiting for music"
+    }
+
+    private func fact(_ symbol: String, _ value: String, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.caption2).foregroundStyle(glow)
+            Text(value).font(.subheadline.weight(.bold)).monospacedDigit()
+            Text(label).font(.caption2).foregroundStyle(.white.opacity(0.6))
+        }
     }
 }

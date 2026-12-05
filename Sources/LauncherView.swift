@@ -3,14 +3,18 @@ import SwiftUI
 struct LauncherView: View {
     let onPick: (AppMode) -> Void
     @AppStorage("orbEnabled") private var orbEnabled = true
+    @AppStorage("launcherOrder") private var orderRaw = ""
+    @AppStorage("launcherHidden") private var hiddenRaw = ""
+    @AppStorage("launcherBackground") private var background: LauncherBackground = .plain
+    @AppStorage("lockedModes") private var lockedRaw = ""
+    @State private var showSettings = false
 
     var body: some View {
+        let hidden = LauncherPrefs.set(hiddenRaw)
+        let modes = LauncherPrefs.order(orderRaw).filter { !hidden.contains($0) }
+        let locked = LauncherPrefs.set(lockedRaw)
         ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.07, green: 0.06, blue: 0.12), Color(red: 0.02, green: 0.02, blue: 0.04)],
-                startPoint: .top, endPoint: .bottom
-            )
-            .ignoresSafeArea()
+            LauncherBackdrop(style: background)
 
             VStack(alignment: .leading, spacing: 16) {
                 Spacer(minLength: 24)
@@ -36,37 +40,42 @@ struct LauncherView: View {
                 .animation(.spring(response: 0.4, dampingFraction: 0.8), value: orbEnabled)
                 .padding(.bottom, 8)
 
-                ModeCard(
-                    title: "Watch",
-                    subtitle: "Browse and watch videos, ad-free",
-                    symbol: "play.rectangle.fill",
-                    colors: [Color.watchAccent, Color.watchAccent.opacity(0.55)]
-                ) { onPick(.video) }
-
-                ModeCard(
-                    title: "Listen",
-                    subtitle: "Your library, playlists and downloads",
-                    symbol: "music.note",
-                    colors: [Color.listenAccent, Color.listenAccent.opacity(0.55)]
-                ) { onPick(.music) }
-
-                ModeCard(
-                    title: "Browse",
-                    subtitle: "Any website, without the ads",
-                    symbol: "safari.fill",
-                    colors: [Color.browseAccent, Color.browseAccent.opacity(0.55)]
-                ) { onPick(.browse) }
+                ForEach(modes) { mode in
+                    ModeCard(
+                        title: mode.title,
+                        subtitle: mode.subtitle,
+                        symbol: mode.symbol,
+                        colors: [mode.accent, mode.accent.opacity(0.55)],
+                        locked: locked.contains(mode)
+                    ) { onPick(mode) }
+                }
 
                 Spacer()
 
-                Text(Self.versionLabel)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity)
+                ZStack {
+                    Text(Self.versionLabel)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                    HStack {
+                        Spacer()
+                        Button {
+                            Haptics.tap()
+                            showSettings = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, height: 32)
+                        }
+                        .accessibilityLabel("Customise the launcher")
+                    }
+                }
+                .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
         }
+        .sheet(isPresented: $showSettings) { LauncherSettingsView() }
     }
 
     /// Shown at the bottom so you can tell which build is installed.
@@ -78,11 +87,57 @@ struct LauncherView: View {
     }
 }
 
+/// The launcher's background: plain, breathing in the orb's colour, or the visualizer.
+private struct LauncherBackdrop: View {
+    let style: LauncherBackground
+    @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var history: ListeningHistory
+    @EnvironmentObject private var library: MusicLibrary
+    @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
+    @State private var orbHue = 0.75
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.07, green: 0.06, blue: 0.12), Color(red: 0.02, green: 0.02, blue: 0.04)],
+                startPoint: .top, endPoint: .bottom
+            )
+            switch style {
+            case .plain:
+                EmptyView()
+            case .orbGlow:
+                TimelineView(.animation(minimumInterval: 1.0 / 20)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    let breathe: Double = 0.5 + 0.5 * sin(t * 0.9)
+                    let x: Double = 0.75 + 0.06 * sin(t * 0.31)
+                    RadialGradient(colors: [Color(hue: orbHue, saturation: 0.7, brightness: 1).opacity(0.28 + 0.14 * breathe), .clear],
+                                   center: UnitPoint(x: x, y: 0.16), startRadius: 10, endRadius: 520)
+                }
+            case .visualizer:
+                LiveVisualizer(style: visualizerStyle, seed: player.current.map { ArtSeed.of($0.id) } ?? 0, detailed: true)
+                    .opacity(0.32)
+                    .blur(radius: 2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
+            }
+        }
+        .ignoresSafeArea()
+        .onAppear {
+            if style == .orbGlow { orbHue = OrbStats.compute(history: history, library: library).hue }
+        }
+        .onChange(of: style) { newStyle in
+            if newStyle == .orbGlow { orbHue = OrbStats.compute(history: history, library: library).hue }
+        }
+    }
+}
+
 private struct ModeCard: View {
     let title: String
     let subtitle: String
     let symbol: String
     let colors: [Color]
+    var locked = false
     let action: () -> Void
 
     var body: some View {
@@ -104,7 +159,7 @@ private struct ModeCard: View {
 
                 Spacer(minLength: 0)
 
-                Image(systemName: "chevron.right")
+                Image(systemName: locked ? "lock.fill" : "chevron.right")
                     .font(.headline)
                     .opacity(0.7)
             }

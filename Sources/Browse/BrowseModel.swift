@@ -95,6 +95,10 @@ final class BrowseModel: NSObject, ObservableObject {
     @Published private(set) var allowedSites: [String] = []
     @Published private(set) var hiddenElements: [String: [String]] = [:]
 
+    @Published var downloads: [DownloadItem] = []
+    var downloadIDs: [ObjectIdentifier: UUID] = [:]
+    var progressObservers: [UUID: NSKeyValueObservation] = [:]
+
     @Published private(set) var bookmarks: [WebBookmark] = []
     @Published private(set) var history: [WebVisit] = []
 
@@ -117,7 +121,7 @@ final class BrowseModel: NSObject, ObservableObject {
         allowedSites = UserDefaults.standard.stringArray(forKey: "browseAllowed") ?? []
         hiddenElements = Self.load([String: [String]].self, key: "browseHidden") ?? [:]
         content.add(BrowseMessageProxy(self), name: "velaBrowse")
-        installScripts()
+        refreshScripts()
         reset()
         reloadRules()
         Task { [weak self] in
@@ -231,6 +235,8 @@ final class BrowseModel: NSObject, ObservableObject {
         view.isOpaque = false
         view.backgroundColor = .black
         view.scrollView.backgroundColor = .black
+        // Sites with their own dark theme use it.
+        view.overrideUserInterfaceStyle = .dark
         if desktopSite { view.customUserAgent = Self.desktopAgent }
         let refresh = UIRefreshControl()
         refresh.tintColor = .white
@@ -257,11 +263,14 @@ final class BrowseModel: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { sender.endRefreshing() }
     }
 
-    private func installScripts() {
+    func refreshScripts() {
         content.removeAllUserScripts()
         content.addUserScript(WKUserScript(source: WebBlocker.hiddenElementsScript(hiddenElements), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(source: WebBlocker.unlockScrollScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(source: WebBlocker.zapperScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        if darkModeOn {
+            content.addUserScript(WKUserScript(source: WebBlocker.darkModeScript(off: darkOffSites), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         if UserDefaults.standard.object(forKey: "browseHideSticky") as? Bool ?? true {
             content.addUserScript(WKUserScript(source: WebBlocker.stickyAdScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
@@ -302,7 +311,7 @@ final class BrowseModel: NSObject, ObservableObject {
 
     func setHideSticky(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: "browseHideSticky")
-        installScripts()
+        refreshScripts()
         if !showStart { webView?.reload() }
     }
 
@@ -407,14 +416,14 @@ final class BrowseModel: NSObject, ObservableObject {
         if !list.contains(selector) { list.append(selector) }
         hiddenElements[site] = list
         save(hiddenElements, key: "browseHidden")
-        installScripts()
+        refreshScripts()
         Haptics.tap()
     }
 
     func clearHidden(site: String) {
         hiddenElements[site] = nil
         save(hiddenElements, key: "browseHidden")
-        installScripts()
+        refreshScripts()
     }
 
     fileprivate func stickyHidden(_ count: Int) {
@@ -547,6 +556,7 @@ extension BrowseModel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .cancel }
+        if navigationAction.shouldPerformDownload { return .download }
         let scheme = url.scheme?.lowercased() ?? ""
         if ["http", "https", "about", "blob", "data"].contains(scheme) {
             if navigationAction.targetFrame?.isMainFrame ?? true,
@@ -562,6 +572,24 @@ extension BrowseModel: WKNavigationDelegate {
             await UIApplication.shared.open(url)
         }
         return .cancel
+    }
+
+    /// Files the page can't show (and "download" links) are saved instead.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if let http = navigationResponse.response as? HTTPURLResponse,
+           let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
+           disposition.lowercased().contains("attachment") {
+            return .download
+        }
+        return navigationResponse.canShowMIMEType ? .allow : .download
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        track(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        track(download)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

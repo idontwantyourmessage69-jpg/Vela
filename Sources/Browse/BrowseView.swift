@@ -23,6 +23,7 @@ struct WebBrowseView: View {
     @State private var address = ""
     @FocusState private var editing: Bool
     @State private var showSettings = false
+    @State private var showDownloads = false
 
     var body: some View {
         ZStack {
@@ -58,6 +59,7 @@ struct WebBrowseView: View {
             }
         }
         .sheet(isPresented: $showSettings) { BrowseSettingsView(model: model) }
+        .sheet(isPresented: $showDownloads) { DownloadsView(model: model) }
         .onChange(of: editing) { isEditing in
             // Start typing with the page's full address (easy to edit); clear it again when done.
             address = isEditing && !model.showStart ? (model.url?.absoluteString ?? "") : ""
@@ -218,6 +220,16 @@ struct WebBrowseView: View {
                           systemImage: model.isBookmarked ? "star.slash" : "star")
                 }
                 Button { model.setZapping(true) } label: { Label("Hide Something on This Page", systemImage: "hand.tap") }
+                Button { model.toggleTranslate() } label: {
+                    Label(model.isTranslated ? "Show Original" : "Translate to English", systemImage: "character.bubble")
+                }
+                if model.darkModeOn {
+                    Button { model.toggleDarkOnCurrentSite() } label: {
+                        Label(model.darkOnCurrentSite ? "Dark Mode Off Here" : "Dark Mode On Here",
+                              systemImage: model.darkOnCurrentSite ? "sun.max" : "moon")
+                    }
+                }
+                Button { model.saveVideo() } label: { Label("Save Video", systemImage: "arrow.down.to.line") }
                 Button { model.findInPage() } label: { Label("Find on Page", systemImage: "magnifyingglass") }
                 Button { model.toggleDesktopSite() } label: {
                     Label(model.desktopSite ? "Mobile Site" : "Desktop Site",
@@ -231,6 +243,10 @@ struct WebBrowseView: View {
                 }
             }
             Divider()
+            Button { showDownloads = true } label: {
+                Label(model.downloads.contains { !$0.finished && !$0.failed } ? "Downloads (in progress)" : "Downloads",
+                      systemImage: "arrow.down.circle")
+            }
             Button { showSettings = true } label: { Label("Browse Settings", systemImage: "gearshape") }
         } label: {
             Image(systemName: "ellipsis.circle").font(.system(size: 19, weight: .medium))
@@ -602,6 +618,7 @@ struct BrowseSettingsView: View {
     @AppStorage("browseHideCookies") private var hideCookies = true
     @AppStorage("browseHideSticky") private var hideSticky = true
     @AppStorage("browsePrivate") private var privateBrowsing = true
+    @AppStorage("browseDark") private var darkMode = true
     @State private var confirmClear = false
 
     var body: some View {
@@ -613,8 +630,10 @@ struct BrowseSettingsView: View {
                     Picker("Search Engine", selection: $engine) {
                         ForEach(SearchEngine.allCases) { Text($0.label).tag($0) }
                     }
+                    Toggle("Dark Mode for Every Site", isOn: $darkMode)
+                        .onChange(of: darkMode) { on in model.setDarkMode(on) }
                 } footer: {
-                    Text("Private browsing keeps nothing: no history, cookies or sign-ins. Either way, Browse starts with fresh tabs every time you open it.")
+                    Text("Private browsing keeps nothing: no history, cookies or sign-ins. Either way, Browse starts with fresh tabs every time you open it. Dark mode darkens sites that only come in white; switch it off for one site from the \u{2022}\u{2022}\u{2022} menu.")
                 }
 
                 blockingSection

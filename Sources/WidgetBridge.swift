@@ -93,7 +93,11 @@ final class WidgetBridge {
             image = (icon ?? cover).flatMap { Self.thumbnail($0) }
                 ?? Self.visualizerFrame(seed: ArtSeed.of(track.id), style: style, lit: player.isPlaying)
         }
-        if artChanged { lastHadArtwork = image != nil }
+        if artChanged {
+            lastHadArtwork = image != nil
+            // New song: the orb widget may have woken up or grown.
+            OrbWidgetBridge.update(history: AppServices.history, library: AppServices.library)
+        }
         lastArtKey = artKey
 
         var tempo: String?

@@ -64,6 +64,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Vela uses Face ID to unlock the sections you've chosen to lock.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Vela saves images you choose from websites to your photos.</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

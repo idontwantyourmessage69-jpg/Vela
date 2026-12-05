@@ -15,6 +15,8 @@ extension Color {
 }
 
 /// Browse mode: any website, with ads, trackers and (optionally) cookie banners blocked.
+
+/// Browse mode: any website in tabs, with ads, trackers and (optionally) cookie banners blocked.
 struct WebBrowseView: View {
     @ObservedObject var model: BrowseModel
     let onExit: () -> Void
@@ -23,42 +25,67 @@ struct WebBrowseView: View {
     @State private var showSettings = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            addressBar
-            ZStack(alignment: .top) {
-                BrowseWebContainer(webView: model.webView)
-                    .opacity(model.showStart ? 0 : 1)
-                if model.showStart {
-                    BrowseStartPage(model: model)
-                        .transition(.opacity)
+        ZStack {
+            VStack(spacing: 0) {
+                addressBar
+                ZStack(alignment: .top) {
+                    if let webView = model.webView {
+                        BrowseWebContainer(webView: webView)
+                            .opacity(model.showStart ? 0 : 1)
+                    }
+                    if model.showStart {
+                        BrowseStartPage(model: model)
+                            .transition(.opacity)
+                    }
+                    if model.isLoading && !model.showStart {
+                        ProgressView(value: model.progress)
+                            .progressViewStyle(.linear)
+                            .tint(.browseAccent)
+                            .frame(height: 2)
+                    }
                 }
-                if model.isLoading && !model.showStart {
-                    ProgressView(value: model.progress)
-                        .progressViewStyle(.linear)
-                        .tint(.browseAccent)
-                        .frame(height: 2)
-                }
+                .overlay(alignment: .bottom) { bottomOverlay }
+                .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.notice)
+                .animation(.easeOut(duration: 0.2), value: model.showStart)
+                toolbar
             }
-            .overlay(alignment: .bottom) {
-                if let notice = model.notice {
-                    Text(notice)
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.bottom, 14)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            .background(Color.black.ignoresSafeArea())
+
+            if model.showSwitcher {
+                TabSwitcherView(model: model)
+                    .transition(.opacity.combined(with: .scale(scale: 1.08)))
+                    .zIndex(1)
             }
-            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.notice)
-            .animation(.easeOut(duration: 0.2), value: model.showStart)
-            toolbar
         }
-        .background(Color.black.ignoresSafeArea())
         .sheet(isPresented: $showSettings) { BrowseSettingsView(model: model) }
         .onChange(of: editing) { isEditing in
             // Start typing with the page's full address (easy to edit); clear it again when done.
             address = isEditing && !model.showStart ? (model.url?.absoluteString ?? "") : ""
+        }
+    }
+
+    @ViewBuilder private var bottomOverlay: some View {
+        if model.zapping {
+            HStack(spacing: 12) {
+                Image(systemName: "hand.tap.fill").foregroundStyle(Color.browseAccent)
+                Text("Tap anything to hide it").font(.subheadline.weight(.medium))
+                Button("Done") { model.setZapping(false) }
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.browseAccent)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: Capsule())
+            .padding(.bottom, 14)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let notice = model.notice {
+            Text(notice)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.bottom, 14)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -67,7 +94,7 @@ struct WebBrowseView: View {
     private var addressBar: some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: model.isPrivate ? "eye.slash.fill" : (model.rulesActive && model.blockingOnCurrentSite ? "lock.shield.fill" : "globe"))
+                Image(systemName: shieldSymbol)
                     .font(.caption.weight(.bold))
                     .foregroundStyle(model.isPrivate ? Color.purple : Color.browseAccent)
                 // Always a real text field (it can only take focus if it exists). While not typing,
@@ -112,6 +139,11 @@ struct WebBrowseView: View {
         .animation(.easeOut(duration: 0.15), value: editing)
     }
 
+    private var shieldSymbol: String {
+        if model.isPrivate { return "eye.slash.fill" }
+        return model.rulesActive && model.blockingOnCurrentSite ? "lock.shield.fill" : "globe"
+    }
+
     private var displayAddress: String {
         if model.showStart { return model.isPrivate ? "Private · Search or enter address" : "Search or enter address" }
         return model.currentSite ?? model.url?.absoluteString ?? "Loading…"
@@ -143,41 +175,68 @@ struct WebBrowseView: View {
                 toolButton("square.and.arrow.up", enabled: false) {}
             }
             Spacer()
-            toolButton(model.isBookmarked ? "star.fill" : "star", enabled: !model.showStart) {
-                Haptics.tap()
-                model.toggleBookmark()
-            }
+            tabsButton
             Spacer()
-            Menu {
-                Button { model.goStart() } label: { Label("Start Page", systemImage: "house") }
-                if !model.showStart {
-                    Button { model.findInPage() } label: { Label("Find on Page", systemImage: "magnifyingglass") }
-                    Button { model.toggleDesktopSite() } label: {
-                        Label(model.desktopSite ? "Mobile Site" : "Desktop Site",
-                              systemImage: model.desktopSite ? "iphone" : "desktopcomputer")
-                    }
-                    if let site = model.currentSite {
-                        Button { model.toggleBlockingOnCurrentSite() } label: {
-                            Label(model.blockingOnCurrentSite ? "Allow Ads on \(site)" : "Block Ads on \(site)",
-                                  systemImage: model.blockingOnCurrentSite ? "shield.slash" : "shield")
-                        }
-                    }
-                }
-                Divider()
-                Button { model.setPrivate(!model.isPrivate) } label: {
-                    Label(model.isPrivate ? "Leave Private Browsing" : "Private Browsing",
-                          systemImage: model.isPrivate ? "eye" : "eye.slash")
-                }
-                Button { showSettings = true } label: { Label("Browse Settings", systemImage: "gearshape") }
-            } label: {
-                Image(systemName: "ellipsis.circle").font(.system(size: 19, weight: .medium))
-                    .frame(width: 44, height: 40)
-            }
-            .foregroundStyle(.white)
+            menu
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 14)
         .padding(.top, 6)
         .background(Color.black)
+    }
+
+    /// Shows how many tabs are open; tap for the switcher, hold for quick actions.
+    private var tabsButton: some View {
+        Button {
+            Haptics.tap()
+            editing = false
+            model.openSwitcher()
+        } label: {
+            Text("\(model.tabs.count)")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .frame(width: 24, height: 24)
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.white, lineWidth: 1.8))
+                .frame(width: 44, height: 40)
+        }
+        .foregroundStyle(.white)
+        .accessibilityLabel("Tabs, \(model.tabs.count) open")
+        .contextMenu {
+            Button { model.newTab() } label: { Label("New Tab", systemImage: "plus.square.on.square") }
+            if let id = model.currentID {
+                Button(role: .destructive) { model.close(id) } label: { Label("Close This Tab", systemImage: "xmark.square") }
+            }
+        }
+    }
+
+    private var menu: some View {
+        Menu {
+            Button { model.newTab() } label: { Label("New Tab", systemImage: "plus.square.on.square") }
+            Button { model.goStart() } label: { Label("Start Page", systemImage: "house") }
+            if !model.showStart {
+                Button { model.toggleBookmark() } label: {
+                    Label(model.isBookmarked ? "Remove from Favourites" : "Add to Favourites",
+                          systemImage: model.isBookmarked ? "star.slash" : "star")
+                }
+                Button { model.setZapping(true) } label: { Label("Hide Something on This Page", systemImage: "hand.tap") }
+                Button { model.findInPage() } label: { Label("Find on Page", systemImage: "magnifyingglass") }
+                Button { model.toggleDesktopSite() } label: {
+                    Label(model.desktopSite ? "Mobile Site" : "Desktop Site",
+                          systemImage: model.desktopSite ? "iphone" : "desktopcomputer")
+                }
+                if let site = model.currentSite {
+                    Button { model.toggleBlockingOnCurrentSite() } label: {
+                        Label(model.blockingOnCurrentSite ? "Allow Ads on \(site)" : "Block Ads on \(site)",
+                              systemImage: model.blockingOnCurrentSite ? "shield.slash" : "shield")
+                    }
+                }
+            }
+            Divider()
+            Button { showSettings = true } label: { Label("Browse Settings", systemImage: "gearshape") }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.system(size: 19, weight: .medium))
+                .frame(width: 44, height: 40)
+        }
+        .foregroundStyle(.white)
     }
 
     private func toolButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -203,6 +262,223 @@ private struct BrowseWebContainer: UIViewRepresentable {
 
     func updateUIView(_ uiView: WebHostView, context: Context) {
         uiView.show(active: webView, parked: nil, capture: nil)
+    }
+}
+
+// MARK: - Tab switcher
+
+/// Cards side by side like the iPhone app switcher: swipe sideways to look through them,
+/// flick a card up to close it, tap one to open it.
+struct TabSwitcherView: View {
+    @ObservedObject var model: BrowseModel
+    /// Horizontal scroll position, in cards (0 = first card centred).
+    @State private var position: CGFloat = 0
+    @State private var dragStart: CGFloat?
+    @State private var axis: Axis?
+    @State private var liftedID: UUID?
+    @State private var lift: CGFloat = 0
+    @State private var closingID: UUID?
+
+    var body: some View {
+        GeometryReader { geo in
+            let cardWidth = geo.size.width * 0.66
+            let cardHeight = min(geo.size.height * 0.62, cardWidth * 1.9)
+            let step = cardWidth * 0.82
+            ZStack {
+                LinearGradient(colors: [Color.browseAccent.opacity(0.22), Color.black], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                    .background(Color.black.ignoresSafeArea())
+
+                VStack(spacing: 0) {
+                    header
+                    Spacer(minLength: 0)
+                    ZStack {
+                        ForEach(Array(model.tabs.enumerated()), id: \.element.id) { index, tab in
+                            card(tab, index: index, width: cardWidth, height: cardHeight, step: step, screen: geo.size.width)
+                        }
+                    }
+                    .frame(width: geo.size.width, height: cardHeight + 40)
+                    .contentShape(Rectangle())
+                    .gesture(drag(step: step))
+                    Spacer(minLength: 0)
+                    footer
+                }
+            }
+        }
+        .onAppear {
+            let index = model.tabs.firstIndex { $0.id == model.currentID } ?? 0
+            position = CGFloat(index)
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Image(systemName: model.isPrivate ? "eye.slash.fill" : "square.on.square")
+                .foregroundStyle(model.isPrivate ? Color.purple : Color.browseAccent)
+            Text(headerTitle)
+                .font(.headline)
+            Spacer()
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 12)
+    }
+
+    private var headerTitle: String {
+        let count = model.tabs.count
+        let tabs = count == 1 ? "1 Tab" : "\(count) Tabs"
+        return model.isPrivate ? "Private · " + tabs : tabs
+    }
+
+    private var footer: some View {
+        HStack {
+            Button("Close All") {
+                Haptics.tap()
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                    model.closeAll()
+                    model.showSwitcher = false
+                }
+            }
+            .foregroundStyle(.red)
+            Spacer()
+            Button {
+                Haptics.tap()
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                    model.newTab()
+                    model.showSwitcher = false
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .bold))
+                    .frame(width: 54, height: 54)
+                    .background(Circle().fill(Color.browseAccent))
+                    .foregroundStyle(.black)
+            }
+            .accessibilityLabel("New tab")
+            Spacer()
+            Button("Done") {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { model.showSwitcher = false }
+            }
+            .font(.body.weight(.bold))
+            .foregroundStyle(Color.browseAccent)
+        }
+        .padding(.horizontal, 26)
+        .padding(.bottom, 14)
+    }
+
+    private func card(_ tab: BrowseTab, index: Int, width: CGFloat, height: CGFloat, step: CGFloat, screen: CGFloat) -> some View {
+        let offset = CGFloat(index) - position
+        let x = offset * step
+        // Cards further from the middle sit a little smaller, like the app switcher.
+        let scale = 1 - min(abs(offset), 2) * 0.06
+        let isLifted = liftedID == tab.id
+        let y: CGFloat = closingID == tab.id ? -1200 : (isLifted ? min(0, lift) : 0)
+        let fade = isLifted ? max(0.2, 1 + Double(min(0, lift)) / 500) : 1
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                SiteTile(title: tab.title, url: tab.webView.url ?? URL(string: "about:blank")!, size: 22, showsTitle: false)
+                Text(tab.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .opacity(abs(offset) < 0.6 ? 1 : 0.6)
+            cardFace(tab)
+                .frame(width: width, height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(tab.id == model.currentID ? Color.browseAccent : Color.white.opacity(0.12),
+                                      lineWidth: tab.id == model.currentID ? 2.5 : 1)
+                )
+                .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
+        }
+        .frame(width: width)
+        .scaleEffect(scale)
+        .offset(x: x, y: y)
+        .opacity(fade)
+        .zIndex(-Double(abs(offset)))
+        .onTapGesture {
+            Haptics.tap()
+            model.select(tab.id)
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { model.showSwitcher = false }
+        }
+    }
+
+    @ViewBuilder private func cardFace(_ tab: BrowseTab) -> some View {
+        if !tab.showStart, let snapshot = tab.snapshot {
+            Image(uiImage: snapshot)
+                .resizable()
+                .scaledToFill()
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(Color.white)
+        } else {
+            ZStack {
+                LinearGradient(colors: [Color.browseAccent.opacity(0.35), Color(white: 0.08)], startPoint: .top, endPoint: .bottom)
+                VStack(spacing: 10) {
+                    Image(systemName: tab.showStart ? "star.fill" : "globe")
+                        .font(.system(size: 34, weight: .semibold))
+                        .foregroundStyle(Color.browseAccent)
+                    Text(tab.showStart ? "Start Page" : tab.title)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
+                }
+            }
+        }
+    }
+
+    /// One drag does either job: sideways scrolls the cards, upward lifts the middle card away.
+    private func drag(step: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if axis == nil {
+                    axis = abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical
+                    dragStart = position
+                    if axis == .vertical {
+                        let index = Int(position.rounded())
+                        liftedID = model.tabs.indices.contains(index) ? model.tabs[index].id : nil
+                    }
+                }
+                if axis == .horizontal, let start = dragStart {
+                    let raw = start - value.translation.width / step
+                    let last = CGFloat(max(model.tabs.count - 1, 0))
+                    // Rubber-band past the ends.
+                    if raw < 0 { position = raw * 0.35 } else if raw > last { position = last + (raw - last) * 0.35 } else { position = raw }
+                } else if axis == .vertical {
+                    lift = value.translation.height
+                }
+            }
+            .onEnded { value in
+                defer {
+                    axis = nil
+                    dragStart = nil
+                }
+                if axis == .horizontal {
+                    let predicted = (dragStart ?? position) - value.predictedEndTranslation.width / step
+                    let last = CGFloat(max(model.tabs.count - 1, 0))
+                    let target = min(max(predicted.rounded(), 0), last)
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { position = target }
+                } else if axis == .vertical, let id = liftedID {
+                    let flung = value.translation.height < -140 || value.predictedEndTranslation.height < -320
+                    if flung {
+                        Haptics.tap()
+                        withAnimation(.easeIn(duration: 0.22)) { closingID = id }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                                model.close(id)
+                                closingID = nil
+                                liftedID = nil
+                                lift = 0
+                                let last = CGFloat(max(model.tabs.count - 1, 0))
+                                position = min(position, last)
+                            }
+                        }
+                    } else {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { lift = 0 }
+                        liftedID = nil
+                    }
+                }
+            }
     }
 }
 
@@ -316,6 +592,7 @@ struct SiteTile: View {
     }
 }
 
+
 // MARK: - Settings
 
 struct BrowseSettingsView: View {
@@ -323,32 +600,49 @@ struct BrowseSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("browseEngine") private var engine: SearchEngine = .duckDuckGo
     @AppStorage("browseHideCookies") private var hideCookies = true
+    @AppStorage("browseHideSticky") private var hideSticky = true
+    @AppStorage("browsePrivate") private var privateBrowsing = true
     @State private var confirmClear = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Search") {
+                Section {
+                    Toggle("Private Browsing", isOn: $privateBrowsing)
+                        .onChange(of: privateBrowsing) { on in model.setPrivate(on) }
                     Picker("Search Engine", selection: $engine) {
                         ForEach(SearchEngine.allCases) { Text($0.label).tag($0) }
                     }
-                }
-                Section {
-                    LabeledContent("Ad and tracker blocking", value: model.rulesActive ? "On" : "Not available")
-                    Toggle("Hide Cookie Banners", isOn: $hideCookies)
-                        .onChange(of: hideCookies) { _ in model.reloadRules() }
-                } header: {
-                    Text("Blocking")
                 } footer: {
-                    Text("Vela blocks \(WebBlocker.blockedDomains.count) ad and tracking services on every site. Hiding cookie banners skips the pop-up without accepting anything.")
+                    Text("Private browsing keeps nothing: no history, cookies or sign-ins. Either way, Browse starts with fresh tabs every time you open it.")
                 }
+
+                blockingSection
+
+                if !model.hiddenElements.isEmpty {
+                    Section {
+                        ForEach(model.hiddenElements.keys.sorted(), id: \.self) { site in
+                            LabeledContent(site, value: "\(model.hiddenElements[site]?.count ?? 0) hidden")
+                        }
+                        .onDelete { offsets in
+                            let sites = model.hiddenElements.keys.sorted()
+                            for i in offsets { model.clearHidden(site: sites[i]) }
+                        }
+                    } header: {
+                        Text("Hidden with a tap")
+                    } footer: {
+                        Text("Swipe a site to show its hidden parts again.")
+                    }
+                }
+
                 if !model.allowedSites.isEmpty {
                     Section {
                         ForEach(model.allowedSites, id: \.self) { site in
                             Text(site)
                         }
                         .onDelete { offsets in
-                            for i in offsets { model.removeAllowed(model.allowedSites[i]) }
+                            let sites = model.allowedSites
+                            for i in offsets { model.removeAllowed(sites[i]) }
                         }
                     } header: {
                         Text("Ads allowed on")
@@ -356,6 +650,7 @@ struct BrowseSettingsView: View {
                         Text("Swipe to block ads on a site again.")
                     }
                 }
+
                 Section {
                     Button("Clear History") { model.clearHistory() }
                     Button("Clear All Browsing Data", role: .destructive) { confirmClear = true }
@@ -377,5 +672,39 @@ struct BrowseSettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var blockingSection: some View {
+        let summary = model.summary
+        return Section {
+            if model.preparingRules {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Updating the blocker…").foregroundStyle(.secondary)
+                }
+            }
+            LabeledContent("Ad and tracking servers", value: model.rulesActive ? summary.serversBlocked.formatted() : "Off")
+            LabeledContent("Ad hiding rules", value: model.rulesActive ? summary.hidingRules.formatted() : "Off")
+            LabeledContent("Ad bars removed", value: "\(model.stickyRemoved) this visit")
+            if let updated = summary.listsUpdated {
+                LabeledContent("Lists updated", value: updated.formatted(date: .abbreviated, time: .omitted))
+            }
+            Button("Update Lists Now") { model.updateListsNow() }
+                .disabled(model.preparingRules)
+            Toggle("Remove Sticky Ad Bars", isOn: $hideSticky)
+                .onChange(of: hideSticky) { on in model.setHideSticky(on) }
+            Toggle("Hide Cookie Banners", isOn: $hideCookies)
+                .onChange(of: hideCookies) { _ in model.reloadRules() }
+        } header: {
+            Text("Blocking")
+        } footer: {
+            Text(blockingFooter(summary))
+        }
+    }
+
+    private func blockingFooter(_ summary: WebBlocker.Summary) -> String {
+        var text = "Uses EasyList and Peter Lowe's list, downloaded once a week. Something still getting through? Choose \u{201C}Hide Something on This Page\u{201D} in the \u{2022}\u{2022}\u{2022} menu and tap it; it stays hidden on that site."
+        if let note = summary.note { text = note + " " + text }
+        return text
     }
 }

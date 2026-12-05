@@ -115,7 +115,10 @@ struct RootView: View {
     }
 
     private func openBrowse() {
-        if browseModel == nil {
+        if let browseModel {
+            // Every visit to Browse starts with fresh tabs.
+            browseModel.reset()
+        } else {
             let model = BrowseModel()
             // YouTube links from Browse open in Watch.
             model.onOpenYouTube = { url in openWatch(url) }

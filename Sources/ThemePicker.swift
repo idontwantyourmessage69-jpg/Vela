@@ -7,6 +7,7 @@ struct ThemeSection: View {
     @AppStorage("iconFollowsTheme") private var iconFollowsTheme = true
     @AppStorage("moodTheme") private var moodTheme = false
     @State private var iconError: String?
+    @State private var currentIcon = AppIconStyle.current
 
     var body: some View {
         Section {
@@ -16,7 +17,10 @@ struct ThemeSection: View {
                         Button {
                             Haptics.tap()
                             theme = option
-                            if iconFollowsTheme { setIcon(option) }
+                            if iconFollowsTheme {
+                                AppIconStyle.apply(AppIconStyle(theme: option)) { iconError = $0 }
+                                currentIcon = AppIconStyle(theme: option)
+                            }
                         } label: {
                             VStack(spacing: 6) {
                                 Image(option.iconPreview)
@@ -37,23 +41,26 @@ struct ThemeSection: View {
                 }
                 .padding(.vertical, 6)
             }
-            Toggle("App Icon Matches Theme", isOn: $iconFollowsTheme)
-                .onChange(of: iconFollowsTheme) { on in
-                    if on { setIcon(theme) }
+            NavigationLink {
+                IconPickerView()
+            } label: {
+                HStack {
+                    Text("App Icon")
+                    Spacer()
+                    Text(iconFollowsTheme ? "Matches Theme" : currentIcon.name)
+                        .foregroundStyle(.secondary)
+                    Image(currentIcon.preview)
+                        .resizable()
+                        .frame(width: 30, height: 30)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
+            }
+            .onAppear { currentIcon = AppIconStyle.current }
             Toggle("Colours Follow the Song", isOn: $moodTheme)
         } header: {
             Text("Theme")
         } footer: {
-            Text(iconError ?? "Changes Vela's accent colours everywhere. The app icon switches too (iOS shows a short notice when it does). \u{201C}Colours Follow the Song\u{201D} tints Vela with each song's own visualizer colour while it plays, and falls back to the theme when nothing is loaded.")
-        }
-    }
-
-    private func setIcon(_ option: AppTheme) {
-        guard UIApplication.shared.supportsAlternateIcons,
-              UIApplication.shared.alternateIconName != option.iconName else { return }
-        UIApplication.shared.setAlternateIconName(option.iconName) { error in
-            DispatchQueue.main.async { iconError = error.map { "Couldn't change the icon: \($0.localizedDescription)" } }
+            Text(iconError ?? "Changes Vela's accent colours everywhere. App Icon has 30 styles, including multi-colour and gradients, or can match the theme. \u{201C}Colours Follow the Song\u{201D} tints Vela with each song's own visualizer colour while it plays, and falls back to the theme when nothing is loaded.")
         }
     }
 }

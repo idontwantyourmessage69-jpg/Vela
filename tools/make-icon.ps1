@@ -1,12 +1,16 @@
-# Draws the 1024x1024 app icon (opaque, no alpha - iOS requirement).
-# Vela's 3D visualizer sphere glowing behind a "V" whose two strokes are audio waveforms
-# (rows of equalizer bars running along each arm). Red-to-purple on black.
-# Run from the repo root:  powershell -File tools\make-icon.ps1
-#   (draws the main icon). Themes: tools\make-theme-icons.ps1 calls this with -Tip / -Point / -Out / -Size.
+# Draws a 1024x1024 app icon (opaque, no alpha - iOS requirement): the "Bold V",
+# five thick rounded equalizer bars stepping down to a point, on black, with a soft glow.
+# Run from the repo root:  powershell -File tools\make-icon.ps1   (draws the main icon)
+# tools\make-theme-icons.ps1 calls it for every alternate icon with:
+#   -Stops    colours of a gradient across the whole V (one colour = solid)
+#   -Direction vertical | horizontal | diagonal   (gradient direction)
+#   -Bars     five colours, one per bar (multi-colour styles; overrides -Stops)
+#   -Out / -Size
 # Note: use 0.0 / 1.0 literals with [Math]::Max/Min - an integer 0 picks the int overload and rounds.
 param(
-    [int[]]$Tip = @(235, 45, 70),       # colour at the V's tips (theme's Watch accent)
-    [int[]]$Point = @(150, 105, 255),   # colour at the V's point (theme's Listen accent)
+    [object[]]$Stops = @(@(242, 64, 77), @(158, 115, 255)),
+    [string]$Direction = 'vertical',
+    [object[]]$Bars = @(),
     [string]$Out = '',
     [int]$Size = 1024
 )
@@ -17,87 +21,96 @@ if (-not $Out) {
     $dir = Join-Path $PSScriptRoot '..\Resources\Assets.xcassets\AppIcon.appiconset'
     $Out = Join-Path (Resolve-Path $dir).Path 'icon-1024.png'
 }
-$out = $Out
 
 $bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = 'AntiAlias'
 $g.Clear([System.Drawing.Color]::Black)
 
-$red = $Tip
-$purple = $Point
-function Mix([double]$t, [double]$bright, [double]$alpha) {
+function Col($rgb, [double]$alpha = 1.0) {
+    [System.Drawing.Color]::FromArgb([int]([Math]::Max(0.0, [Math]::Min(255.0, $alpha * 255))), [int]$rgb[0], [int]$rgb[1], [int]$rgb[2])
+}
+
+# Colour of the gradient at t (0..1).
+function Sample([double]$t) {
+    if ($Stops.Count -eq 1) { return $Stops[0] }
     $t = [Math]::Max(0.0, [Math]::Min(1.0, $t))
-    $c = for ($k = 0; $k -lt 3; $k++) { [int][Math]::Min(255.0, ($red[$k] + ($purple[$k] - $red[$k]) * $t) * $bright) }
-    [System.Drawing.Color]::FromArgb([int]([Math]::Max(0.0, [Math]::Min(255.0, $alpha * 255))), $c[0], $c[1], $c[2])
+    $pos = $t * ($Stops.Count - 1)
+    $i = [Math]::Min($Stops.Count - 2, [int][Math]::Floor($pos))
+    $f = $pos - $i
+    $a = $Stops[$i]; $b = $Stops[$i + 1]
+    @(0, 1, 2 | ForEach-Object { $a[$_] + ($b[$_] - $a[$_]) * $f })
 }
 
-$cx = 512.0; $cy = 490.0
-
-# ---- Core glow ----
-$coreR = 360.0
-$path = New-Object System.Drawing.Drawing2D.GraphicsPath
-$path.AddEllipse([float]($cx - $coreR), [float]($cy - $coreR), [float]($coreR * 2), [float]($coreR * 2))
-$pgb = New-Object System.Drawing.Drawing2D.PathGradientBrush($path)
-$pgb.CenterColor = (Mix 0.55 0.8 0.45)
-$pgb.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 0, 0, 0))
-$g.FillPath($pgb, $path)
-
-# ---- Sphere of points (background) ----
-$count = 760
-$sphereR = 300.0
-$sDist = $sphereR * 3.6
-$spin = 0.6
-$sTilt = 0.3
-$golden = [Math]::PI * (3 - [Math]::Sqrt(5))
-$dots = for ($i = 0; $i -lt $count; $i++) {
-    $yu = 1 - ($i + 0.5) / $count * 2
-    $rr = [Math]::Sqrt([Math]::Max(0.0, 1 - $yu * $yu))
-    $phi = $golden * $i
-    $x = [Math]::Cos($phi) * $rr; $z = [Math]::Sin($phi) * $rr
-    $r = $sphereR * (0.94 + 0.08 * (1 - $yu * $yu))
-    $xr = $x * [Math]::Cos($spin) + $z * [Math]::Sin($spin)
-    $zr = -$x * [Math]::Sin($spin) + $z * [Math]::Cos($spin)
-    $yr = $yu * [Math]::Cos($sTilt) - $zr * [Math]::Sin($sTilt)
-    $zt = $yu * [Math]::Sin($sTilt) + $zr * [Math]::Cos($sTilt)
-    $s = $sDist / ($sDist + $zt * $r)
-    [pscustomobject]@{ X = $cx + $xr * $r * $s; Y = $cy - $yr * $r * $s; D = $zt; S = $s; T = (1 - $yr) / 2 }
-}
-foreach ($d in ($dots | Sort-Object { -$_.D })) {
-    $front = (1 - $d.D) / 2
-    $rad = 4.2 * $d.S
-    # Dimmer than before: the sphere is the backdrop, the V is the subject.
-    $brush = New-Object System.Drawing.SolidBrush((Mix $d.T (0.45 + 0.45 * $front) (0.10 + 0.5 * $front)))
-    $g.FillEllipse($brush, [float]($d.X - $rad), [float]($d.Y - $rad), [float]($rad * 2), [float]($rad * 2))
-    $brush.Dispose()
+function RoundedBar([double]$x, [double]$y, [double]$w, [double]$h) {
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $r = $w   # fully rounded ends
+    $p.AddArc([float]$x, [float]$y, [float]$r, [float]$r, 180, 180)
+    $p.AddArc([float]$x, [float]($y + $h - $r), [float]$r, [float]$r, 0, 180)
+    $p.CloseFigure()
+    $p
 }
 
-# ---- The V: upright equalizer bars whose centres follow the V ----
-$top = 262.0; $bottom = 772.0; $halfWidth = 270.0
-$perArm = 10
-$step = $halfWidth / $perArm
-$columns = @()
-for ($i = -$perArm; $i -le $perArm; $i++) {
-    $x = $cx + $i * $step
-    $f = [Math]::Abs($i) / $perArm              # 0 at the point, 1 at the outer tips
-    $y = $bottom - ($bottom - $top) * $f        # centre on the V line
-    $phase = if ($i -lt 0) { 0.4 } else { 1.9 }
-    $wave = 0.4 + 0.6 * [Math]::Abs([Math]::Sin([Math]::Abs($i) * 1.05 + $phase))
-    $half = 26 + 46 * $wave
-    $columns += ,@($x, $y, $half, $f)
+# Geometry (from the 100-unit sketch, x10.24): bars 92 wide, 348 tall, 118 apart, stepping 123 down.
+$barW = 94.0; $barH = 350.0; $gap = 118.0
+$xs = @(225.0, 343.0, 465.0, 587.0, 705.0)
+$ys = @(212.0, 335.0, 458.0, 335.0, 212.0)
+$left = $xs[0]; $right = $xs[4] + $barW; $top = $ys[0]; $bottom = $ys[2] + $barH
+
+# Where each bar sits along the gradient (for the glow colour).
+function T([double]$x, [double]$y) {
+    switch ($Direction) {
+        'horizontal' { ($x - $left) / ($right - $left) }
+        'diagonal'   { (($x - $left) / ($right - $left) + ($y - $top) / ($bottom - $top)) / 2 }
+        default      { ($y - $top) / ($bottom - $top) }
+    }
 }
-foreach ($c in $columns) {
-    $x = $c[0]; $y = $c[1]; $half = $c[2]; $f = $c[3]
-    $tcol = 1.0 - $f                            # colour: red at the tips, purple at the point
-    $glow = New-Object System.Drawing.Pen((Mix $tcol 1.0 0.16), 38)
-    $glow.StartCap = 'Round'; $glow.EndCap = 'Round'
-    $g.DrawLine($glow, [float]$x, [float]($y - $half), [float]$x, [float]($y + $half))
-    $pen = New-Object System.Drawing.Pen((Mix $tcol 1.0 1.0), 16)
-    $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
-    $g.DrawLine($pen, [float]$x, [float]($y - $half), [float]$x, [float]($y + $half))
-    $glow.Dispose(); $pen.Dispose()
+
+# One brush for the whole V (gradient), unless each bar has its own colour.
+$shared = $null
+if ($Bars.Count -eq 0 -and $Stops.Count -gt 1) {
+    $p1 = New-Object System.Drawing.PointF([float]$left, [float]$top)
+    $p2 = switch ($Direction) {
+        'horizontal' { New-Object System.Drawing.PointF([float]$right, [float]$top) }
+        'diagonal'   { New-Object System.Drawing.PointF([float]$right, [float]$bottom) }
+        default      { New-Object System.Drawing.PointF([float]$left, [float]$bottom) }
+    }
+    $shared = New-Object System.Drawing.Drawing2D.LinearGradientBrush($p1, $p2, (Col $Stops[0]), (Col $Stops[-1]))
+    $blend = New-Object System.Drawing.Drawing2D.ColorBlend($Stops.Count)
+    $blend.Colors = [System.Drawing.Color[]]@($Stops | ForEach-Object { Col $_ })
+    $blend.Positions = [float[]]@(0..($Stops.Count - 1) | ForEach-Object { $_ / ($Stops.Count - 1) })
+    $shared.InterpolationColors = $blend
+    $shared.WrapMode = 'TileFlipXY'
 }
+
+for ($i = 0; $i -lt 5; $i++) {
+    $x = $xs[$i]; $y = $ys[$i]
+    $glowRGB = if ($Bars.Count -eq 5) { $Bars[$i] } else { Sample (T ($x + $barW / 2) ($y + $barH / 2)) }
+
+    # Soft glow: a few widening, fading copies behind the bar.
+    # Many faint layers so the glow fades smoothly instead of in rings.
+    for ($grow = 60; $grow -ge 4; $grow -= 4) {
+        $k = @($grow, (0.028 * (1 - $grow / 64.0) + 0.006))
+        $glow = RoundedBar ($x - $grow) ($y - $grow) ($barW + 2 * $grow) ($barH + 2 * $grow)
+        $brush = New-Object System.Drawing.SolidBrush((Col $glowRGB $k[1]))
+        $g.FillPath($brush, $glow); $brush.Dispose(); $glow.Dispose()
+    }
+
+    $bar = RoundedBar $x $y $barW $barH
+    if ($Bars.Count -eq 5) {
+        $brush = New-Object System.Drawing.SolidBrush((Col $Bars[$i]))
+        $g.FillPath($brush, $bar); $brush.Dispose()
+    } elseif ($shared) {
+        $g.FillPath($shared, $bar)
+    } else {
+        $brush = New-Object System.Drawing.SolidBrush((Col $Stops[0]))
+        $g.FillPath($brush, $bar); $brush.Dispose()
+    }
+    $bar.Dispose()
+}
+if ($shared) { $shared.Dispose() }
 $g.Dispose()
+
 if ($Size -ne 1024) {
     $small = New-Object System.Drawing.Bitmap($Size, $Size, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $gs = [System.Drawing.Graphics]::FromImage($small)
@@ -107,6 +120,6 @@ if ($Size -ne 1024) {
     $bmp.Dispose()
     $bmp = $small
 }
-$bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
-Write-Output "Wrote $out"
+Write-Output "Wrote $Out"

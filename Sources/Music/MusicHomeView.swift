@@ -144,7 +144,7 @@ struct ListenSettingsSheet: View {
     @AppStorage("analyzeSongs") private var analyzeSongs = true
     @AppStorage("visualizerSaver") private var visualizerSaver: VisualizerSaver = .auto
     @AppStorage("beatPulse") private var beatPulse = true
-    @AppStorage("widgetArt") private var widgetArt: ArtMode = .visualizer
+    @AppStorage("widgetArt") private var widgetArt: WidgetPicture = .icon
     @State private var lastResult: String?
 
     var body: some View {
@@ -163,7 +163,7 @@ struct ListenSettingsSheet: View {
                         ForEach(VisualizerSaver.allCases) { Text($0.label).tag($0) }
                     }
                     Picker("Widget Picture", selection: $widgetArt) {
-                        ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
+                        ForEach(WidgetPicture.allCases) { Text($0.label).tag($0) }
                     }
                     .onChange(of: widgetArt) { _ in
                         WidgetBridge.shared.update(player: AppServices.player, library: library)
@@ -172,7 +172,7 @@ struct ListenSettingsSheet: View {
                     Text("Look")
                 } footer: {
                     Text("Pulse on the Beat locks the visualizer to the song's beat once its tempo is known. "
-                         + "Widget Picture picks what the Home Screen widget shows; the visualizer lights up while playing and goes white when paused. "
+                         + "Widget Picture picks what sits in the Home Screen widget's circle: your app icon (greys out when paused), the song's visualizer, or its cover. "
                          + "Battery Saver draws the visualizer more simply at a lower frame rate; "
                          + "\u{201C}When Battery Is Low\u{201D} means Low Power Mode or under 20% and not charging.")
                 }

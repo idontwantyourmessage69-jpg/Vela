@@ -26,6 +26,8 @@ struct WidgetNowPlaying: Codable {
     var energy: Double? = nil
     /// The picture is the visualizer (not a cover), so it can be shown round.
     var artIsVisualizer: Bool? = nil
+    /// The picture is Vela's app icon (it fades to grey while paused).
+    var artIsIcon: Bool? = nil
 
     var hasTrack: Bool { trackID != nil }
 

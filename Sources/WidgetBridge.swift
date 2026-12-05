@@ -26,6 +26,26 @@ enum AppServices {
     }
 }
 
+/// What the Now Playing widget shows in its circle.
+enum WidgetPicture: String, CaseIterable, Identifiable {
+    case icon
+    case visualizer
+    case cover
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .icon: return "App Icon"
+        case .visualizer: return "Visualizer"
+        case .cover: return "Cover Art"
+        }
+    }
+
+    static var current: WidgetPicture {
+        WidgetPicture(rawValue: UserDefaults.standard.string(forKey: "widgetArt") ?? "") ?? .icon
+    }
+}
+
 /// Keeps the widget's copy of "now playing" current, and asks WidgetKit to redraw only
 /// when something it shows has changed.
 final class WidgetBridge {
@@ -36,6 +56,7 @@ final class WidgetBridge {
     private var lastArtKey = ""
     private var lastHadArtwork = false
     private var lastArtIsVisualizer = false
+    private var lastArtIsIcon = false
     private var lastKey = ""
 
     /// Call on the main thread; quick changes in a row are merged.
@@ -54,19 +75,22 @@ final class WidgetBridge {
         let track = player.current
         let rgb = AppTheme.current.listenRGB
         let defaults = UserDefaults.standard
-        let wantsCover = defaults.string(forKey: "widgetArt") == ArtMode.cover.rawValue
+        let picture = WidgetPicture.current
+        let iconStyle = AppIconStyle.current
         let style = VisualizerStyle(rawValue: defaults.string(forKey: "visualizerStyle") ?? "") ?? .sphere
         let songHue: Double? = track.map { VisualizerPalette(seed: ArtSeed.of($0.id)).hue }
 
         // The picture changes with the song, the setting, and (for the visualizer) playing vs paused.
-        let artKey = [track?.id.uuidString ?? "-", wantsCover ? "cover" : "viz", style.rawValue, "\(player.isPlaying)"]
+        let artKey = [track?.id.uuidString ?? "-", picture.rawValue, style.rawValue, iconStyle.rawValue, "\(player.isPlaying)"]
             .joined(separator: "|")
         let artChanged = artKey != lastArtKey
         var image: UIImage?
         if artChanged, let track {
-            let cover = wantsCover ? library.artwork(for: track) : nil
-            lastArtIsVisualizer = cover == nil
-            image = cover.flatMap { Self.thumbnail($0) }
+            let cover = picture == .cover ? library.artwork(for: track) : nil
+            let icon = picture == .icon ? UIImage(named: iconStyle.preview) : nil
+            lastArtIsIcon = icon != nil
+            lastArtIsVisualizer = cover == nil && icon == nil
+            image = (icon ?? cover).flatMap { Self.thumbnail($0) }
                 ?? Self.visualizerFrame(seed: ArtSeed.of(track.id), style: style, lit: player.isPlaying)
         }
         if artChanged { lastHadArtwork = image != nil }
@@ -97,7 +121,8 @@ final class WidgetBridge {
             songHue: songHue,
             tempo: tempo,
             energy: energy,
-            artIsVisualizer: lastArtIsVisualizer)
+            artIsVisualizer: lastArtIsVisualizer,
+            artIsIcon: lastArtIsIcon)
 
         // What the widget draws. The start time moves only on seeks; while paused the position matters.
         let start = Int(state.startDate.timeIntervalSince1970)

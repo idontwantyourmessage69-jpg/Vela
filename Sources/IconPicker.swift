@@ -69,7 +69,10 @@ enum AppIconStyle: String, CaseIterable, Identifiable {
         guard UIApplication.shared.supportsAlternateIcons,
               UIApplication.shared.alternateIconName != style.iconName else { return }
         UIApplication.shared.setAlternateIconName(style.iconName) { error in
-            DispatchQueue.main.async { onError(error.map { "Couldn't change the icon: \($0.localizedDescription)" }) }
+            DispatchQueue.main.async {
+                onError(error.map { "Couldn't change the icon: \($0.localizedDescription)" })
+                WidgetBridge.shared.update(player: AppServices.player, library: AppServices.library)
+            }
         }
     }
 }

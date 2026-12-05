@@ -141,6 +141,8 @@ struct RingArt: View {
             art
                 .frame(width: size, height: size)
                 .clipShape(Circle())
+                .saturation(state.artIsIcon == true && !state.isPlaying ? 0.1 : 1)
+                .brightness(state.artIsIcon == true && !state.isPlaying ? -0.1 : 0)
                 .shadow(color: state.accentColor.opacity(state.isPlaying ? 0.8 : 0.2), radius: state.isPlaying ? 12 : 4)
         }
         .frame(width: ring + 4, height: ring + 4)

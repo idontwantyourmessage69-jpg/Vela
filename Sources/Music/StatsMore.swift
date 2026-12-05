@@ -105,33 +105,10 @@ struct ListeningClock: View {
     }
 
     var body: some View {
-        let maxMinutes = max(1, hours.map(\.minutes).max() ?? 1)
         let personality = Self.personality(hours)
         HStack(spacing: 16) {
             Canvas { context, size in
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let outer = min(size.width, size.height) / 2
-                let inner = outer * 0.34
-                // Faint face.
-                context.stroke(Path(ellipseIn: CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2)),
-                               with: .color(.white.opacity(0.08)), lineWidth: 1)
-                for bucket in hours {
-                    let fraction = bucket.minutes / maxMinutes
-                    let length = inner + (outer - inner) * max(0.04, fraction)
-                    // Midnight at the top, running clockwise.
-                    let a0 = (Double(bucket.id) / 24) * 2 * .pi - .pi / 2 + 0.02
-                    let a1 = (Double(bucket.id + 1) / 24) * 2 * .pi - .pi / 2 - 0.02
-                    var wedge = Path()
-                    wedge.addArc(center: center, radius: inner, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
-                    wedge.addArc(center: center, radius: length, startAngle: .radians(a1), endAngle: .radians(a0), clockwise: true)
-                    wedge.closeSubpath()
-                    context.fill(wedge, with: .color(Color.listenAccent.opacity(0.25 + 0.75 * fraction)))
-                }
-                for (label, hour) in [("12a", 0), ("6a", 6), ("12p", 12), ("6p", 18)] {
-                    let angle = Double(hour) / 24 * 2 * .pi - .pi / 2
-                    let p = CGPoint(x: center.x + cos(angle) * inner * 0.62, y: center.y + sin(angle) * inner * 0.62)
-                    context.draw(Text(label).font(.system(size: 8, weight: .medium)).foregroundColor(.secondary), at: p)
-                }
+                Self.drawClock(in: &context, size: size, hours: hours, color: Color.listenAccent)
             }
             .frame(width: 140, height: 140)
             .accessibilityLabel("Listening by hour of the day")
@@ -142,11 +119,48 @@ struct ListeningClock: View {
                         .font(.title2)
                         .foregroundStyle(Color.listenAccent)
                     Text(personality.name).font(.headline)
-                    Text("\(Int((personality.share * 100).rounded()))% of your listening is \(personality.phrase).")
+                    Text(Self.sentence(personality))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+
+    private static func sentence(_ p: Personality) -> String {
+        let percent: Int = Int((p.share * 100).rounded())
+        return "\(percent)% of your listening is \(p.phrase)."
+    }
+
+    /// Midnight at the top, running clockwise; each hour a wedge as long as its listening.
+    private static func drawClock(in context: inout GraphicsContext, size: CGSize, hours: [StatsReport.Bucket], color: Color) {
+        var maxMinutes: Double = 1
+        for bucket in hours { maxMinutes = Swift.max(maxMinutes, Double(bucket.minutes)) }
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let outer: CGFloat = Swift.min(size.width, size.height) / 2
+        let inner: CGFloat = outer * 0.34
+        let face = CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2)
+        context.stroke(Path(ellipseIn: face), with: .color(.white.opacity(0.08)), lineWidth: 1)
+        let step: Double = 2 * Double.pi / 24
+        for bucket in hours {
+            let fraction: Double = Double(bucket.minutes) / maxMinutes
+            let reach: CGFloat = inner + (outer - inner) * CGFloat(Swift.max(0.04, fraction))
+            let a0: Double = Double(bucket.id) * step - Double.pi / 2 + 0.02
+            let a1: Double = Double(bucket.id + 1) * step - Double.pi / 2 - 0.02
+            var wedge = Path()
+            wedge.addArc(center: center, radius: inner, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
+            wedge.addArc(center: center, radius: reach, startAngle: .radians(a1), endAngle: .radians(a0), clockwise: true)
+            wedge.closeSubpath()
+            let opacity: Double = 0.25 + 0.75 * fraction
+            context.fill(wedge, with: .color(color.opacity(opacity)))
+        }
+        let labels: [(String, Int)] = [("12a", 0), ("6a", 6), ("12p", 12), ("6p", 18)]
+        for (label, hour) in labels {
+            let angle: Double = Double(hour) * step - Double.pi / 2
+            let r: CGFloat = inner * 0.62
+            let point = CGPoint(x: center.x + CGFloat(cos(angle)) * r, y: center.y + CGFloat(sin(angle)) * r)
+            let text = Text(label).font(.system(size: 8, weight: .medium)).foregroundColor(.secondary)
+            context.draw(text, at: point)
         }
     }
 }

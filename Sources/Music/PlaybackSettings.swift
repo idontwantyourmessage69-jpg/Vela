@@ -91,9 +91,15 @@ struct PlaybackSettingsSection: View {
     @AppStorage("volumeLeveling") private var leveling = true
     @AppStorage("crossfadeSeconds") private var crossfade = 0
     @AppStorage("eqEnabled") private var eqEnabled = false
+    @AppStorage("smartShuffle") private var smartShuffle = true
 
     var body: some View {
         Section {
+            NavigationLink {
+                ShuffleSettingsView()
+            } label: {
+                LabeledContent("Shuffle", value: smartShuffle ? "Smart" : "Random")
+            }
             NavigationLink {
                 EqualizerView()
             } label: {

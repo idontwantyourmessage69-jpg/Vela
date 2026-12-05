@@ -14,6 +14,7 @@ struct NowPlayingView: View {
     @State private var artistTarget: ArtistRef?
     @State private var infoTarget: Track?
     @State private var showEqualizer = false
+    @State private var showShuffleSettings = false
     @AppStorage("beatHaptics") private var beatHaptics = false
 
     var body: some View {
@@ -50,6 +51,16 @@ struct NowPlayingView: View {
         }
         .sheet(item: $infoTarget) { track in
             SongInfoSheet(track: track)
+        }
+        .sheet(isPresented: $showShuffleSettings) {
+            NavigationStack {
+                ShuffleSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showShuffleSettings = false }
+                        }
+                    }
+            }
         }
         .sheet(isPresented: $showEqualizer) {
             NavigationStack {
@@ -223,6 +234,9 @@ struct NowPlayingView: View {
                 Button { showEqualizer = true } label: {
                     Label("Equalizer…", systemImage: "slider.vertical.3")
                 }
+                Button { showShuffleSettings = true } label: {
+                    Label("Shuffle Settings…", systemImage: "shuffle")
+                }
                 Picker("Artwork", selection: $artMode) {
                     ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
                 }
@@ -304,6 +318,11 @@ struct NowPlayingView: View {
                     .font(.title3)
                     .foregroundStyle(player.shuffleOn ? Color.listenAccent : Color.secondary)
                     .frame(width: 44, height: 44)
+            }
+            .contextMenu {
+                Button { showShuffleSettings = true } label: {
+                    Label("Shuffle Settings…", systemImage: "slider.horizontal.3")
+                }
             }
             Spacer()
             Button { Haptics.tap(); player.previous() } label: {

@@ -188,11 +188,9 @@ final class PlayerController: ObservableObject {
         if let shuffled { shuffleOn = shuffled }
 
         if shuffleOn {
-            var rest = tracks
-            // "Shuffle" button: random first song. Tapping a song with shuffle on: that song first.
-            let firstIndex = shuffled == true ? Int.random(in: rest.indices) : min(max(start, 0), rest.count - 1)
-            let first = rest.remove(at: firstIndex)
-            queue = [first] + rest.shuffled()
+            // "Shuffle" button: Smart Shuffle picks the first song too. Tapping a song with shuffle on: that song first.
+            let tapped: Track? = shuffled == true ? nil : tracks[min(max(start, 0), tracks.count - 1)]
+            queue = SmartShuffle.order(tracks, history: history, first: tapped)
             load(0, autoplay: true)
         } else {
             queue = tracks
@@ -323,9 +321,10 @@ final class PlayerController: ObservableObject {
             shuffleOn = false
         } else {
             unshuffled = queue
-            var rest = queue
-            rest.remove(at: i)
-            queue = [cur] + rest.shuffled()
+            // Keep the current song playing; Smart Shuffle orders the rest after it.
+            var others = queue
+            others.remove(at: i)
+            queue = [cur] + SmartShuffle.order(others, history: history)
             index = 0
             shuffleOn = true
         }

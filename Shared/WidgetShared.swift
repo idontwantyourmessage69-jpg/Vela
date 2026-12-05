@@ -18,6 +18,14 @@ struct WidgetNowPlaying: Codable {
     var hasArtwork: Bool
     var likedCount: Int
     var songCount: Int
+    /// The song's own visualizer colour (0–1), always set while a song is loaded.
+    var songHue: Double? = nil
+    /// "128 BPM · 8A" once the song has been analysed.
+    var tempo: String? = nil
+    /// 0–1, from the analysis.
+    var energy: Double? = nil
+    /// The picture is the visualizer (not a cover), so it can be shown round.
+    var artIsVisualizer: Bool? = nil
 
     var hasTrack: Bool { trackID != nil }
 
@@ -27,7 +35,8 @@ struct WidgetNowPlaying: Codable {
 
     static let sample = WidgetNowPlaying(trackID: UUID(), title: "Midnight Drive", artist: "Vela", isPlaying: true,
                                          duration: 210, elapsed: 64, updated: Date(), hue: 0.78,
-                                         accent: [0.6, 0.4, 1], hasArtwork: false, likedCount: 42, songCount: 380)
+                                         accent: [0.6, 0.4, 1], hasArtwork: false, likedCount: 42, songCount: 380,
+                                         songHue: 0.76, tempo: "122 BPM · 8A", energy: 0.7, artIsVisualizer: true)
 }
 
 /// Things the widget's buttons ask the app to do.

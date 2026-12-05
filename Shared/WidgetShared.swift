@@ -40,22 +40,65 @@ enum WidgetShared {
     static let quickPlayKind = "VelaQuickPlay"
     static let fallbackGroup = "group.com.vela.app"
 
-    /// The App Group both halves share. SideStore renames groups when it signs the app and lists the
-    /// real names under ALTAppGroups in the app's Info.plist, so look there first.
+    /// Inside the widget, the app's own bundle is two folders up (Vela.app/PlugIns/VelaWidget.appex).
+    private static var appBundleURL: URL? {
+        let url = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        return url.pathExtension == "app" ? url : nil
+    }
+
+    /// Group names SideStore wrote into Info.plist (it renames groups when it signs the app).
+    static var infoPlistGroups: [String] {
+        var found = (Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String]) ?? []
+        if let appBundleURL, let app = Bundle(url: appBundleURL) {
+            found += (app.object(forInfoDictionaryKey: "ALTAppGroups") as? [String]) ?? []
+        }
+        return found
+    }
+
+    /// Group names the install profile actually allows (the signed truth).
+    static var profileGroups: [String] {
+        var urls = [Bundle.main.bundleURL]
+        if let appBundleURL { urls.append(appBundleURL) }
+        return urls.flatMap { groups(inProfileAt: $0.appendingPathComponent("embedded.mobileprovision")) }
+    }
+
+    private static func groups(inProfileAt url: URL) -> [String] {
+        guard let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound),
+                                                                      format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any] else { return [] }
+        return (entitlements["com.apple.security.application-groups"] as? [String]) ?? []
+    }
+
+    /// Every name worth trying, best first.
+    static var candidateGroups: [String] {
+        var seen = Set<String>()
+        return (infoPlistGroups + profileGroups + [fallbackGroup]).filter { $0.hasPrefix("group.") && seen.insert($0).inserted }
+    }
+
+    /// The App Group both halves share: the first candidate iOS actually gives a folder for.
     static let groupID: String = {
-        func groups(_ bundle: Bundle?) -> [String] { (bundle?.object(forInfoDictionaryKey: "ALTAppGroups") as? [String]) ?? [] }
-        var candidates = groups(Bundle.main)
-        // Inside the widget, the app's own bundle is two folders up (Vela.app/PlugIns/VelaWidget.appex).
-        let appURL = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        if appURL.pathExtension == "app" { candidates += groups(Bundle(url: appURL)) }
-        candidates.append(fallbackGroup)
-        return candidates.first { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil }
+        candidateGroups.first { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil }
             ?? fallbackGroup
     }()
 
     static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) }
     static var stateURL: URL? { container?.appendingPathComponent("NowPlaying.json") }
     static var artworkURL: URL? { container?.appendingPathComponent("NowPlaying.jpg") }
+    /// The widget stamps this each time it draws, so the app can tell the two are connected.
+    static var widgetSeenURL: URL? { container?.appendingPathComponent("WidgetSeen.txt") }
+
+    static func markWidgetSeen() {
+        guard let url = widgetSeenURL else { return }
+        try? ISO8601DateFormatter().string(from: Date()).write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    static var widgetLastSeen: Date? {
+        guard let url = widgetSeenURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return ISO8601DateFormatter().date(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 
     static func read() -> WidgetNowPlaying? {
         guard let url = stateURL, let data = try? Data(contentsOf: url) else { return nil }

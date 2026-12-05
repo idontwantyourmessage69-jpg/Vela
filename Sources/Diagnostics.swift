@@ -129,6 +129,7 @@ struct DiagnosticsView: View {
             servicesSection
             storageSection
             analysisSection
+            widgetSection
             problemsSection
             aboutSection
         }
@@ -349,6 +350,29 @@ struct DiagnosticsView: View {
         }
     }
 
+    // MARK: Widget
+
+    private var widgetSection: some View {
+        let container = WidgetShared.container
+        let state = WidgetShared.read()
+        let seen = WidgetShared.widgetLastSeen
+        return Section {
+            LabeledContent("Shared folder", value: container == nil ? "Not available" : "OK")
+            LabeledContent("Group in use", value: WidgetShared.groupID)
+            LabeledContent("From SideStore", value: WidgetShared.infoPlistGroups.joined(separator: ", ").nonEmptyOr("none"))
+            LabeledContent("From profile", value: WidgetShared.profileGroups.joined(separator: ", ").nonEmptyOr("none"))
+            LabeledContent("Last shared", value: state.map { $0.updated.formatted(date: .omitted, time: .standard) } ?? "never")
+            LabeledContent("Widget last read", value: seen.map { $0.formatted(date: .abbreviated, time: .standard) } ?? "never")
+            Button("Refresh Widgets") {
+                WidgetBridge.shared.update(player: AppServices.player, library: library)
+            }
+        } header: {
+            Text("Home Screen widget")
+        } footer: {
+            Text("The widget reads what's playing from a folder Vela shares with it (an App Group). If the shared folder isn't available, SideStore didn't keep that permission when it signed Vela.")
+        }
+    }
+
     // MARK: Problems
 
     private var problemsSection: some View {
@@ -385,4 +409,8 @@ struct DiagnosticsView: View {
             LabeledContent("Listening history", value: "\(history.events.count) entries")
         }
     }
+}
+
+private extension String {
+    func nonEmptyOr(_ fallback: String) -> String { isEmpty ? fallback : self }
 }

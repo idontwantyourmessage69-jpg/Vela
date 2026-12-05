@@ -46,7 +46,8 @@ jobs:
           ls Payload/Vela.app/PlugIns
           ldid -SConfig/AppGroup.entitlements Payload/Vela.app/PlugIns/VelaWidget.appex/VelaWidget
           ldid -SConfig/AppGroup.entitlements Payload/Vela.app/Vela
-          ldid -e Payload/Vela.app/Vela
+          { echo "App entitlements:"; ldid -e Payload/Vela.app/Vela; echo "Widget entitlements:"; ldid -e Payload/Vela.app/PlugIns/VelaWidget.appex/VelaWidget; } > entitlements.txt
+          cat entitlements.txt
           zip -qry Vela.ipa Payload
           ls -lh Vela.ipa
 
@@ -62,8 +63,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          { echo "Unsigned IPA from commit ${{ github.sha }}. Install with SideStore."; echo; echo "~~~"; cat entitlements.txt; echo "~~~"; } > notes.md
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest Vela.ipa \
             --title "Vela build ${{ github.run_number }}" \
-            --notes "Unsigned IPA from commit ${{ github.sha }}. Install with SideStore." \
+            --notes-file notes.md \
             --target ${{ github.sha }}

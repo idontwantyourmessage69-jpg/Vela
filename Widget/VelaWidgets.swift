@@ -16,6 +16,8 @@ struct VelaEntry: TimelineEntry {
     let date: Date
     let state: WidgetNowPlaying?
     let artwork: UIImage?
+    /// false = the widget can't reach Vela's shared folder (App Group missing after signing).
+    var linked = true
 }
 
 struct VelaProvider: TimelineProvider {
@@ -33,6 +35,10 @@ struct VelaProvider: TimelineProvider {
     }
 
     private func entry() -> VelaEntry {
+        guard WidgetShared.container != nil else {
+            return VelaEntry(date: Date(), state: nil, artwork: nil, linked: false)
+        }
+        WidgetShared.markWidgetSeen()
         let state = WidgetShared.read()
         var art: UIImage?
         if state?.hasArtwork == true, let url = WidgetShared.artworkURL {
@@ -160,7 +166,7 @@ struct NowPlayingView: View {
             if let state, state.hasTrack {
                 if family == .systemMedium { medium(state) } else { small(state) }
             } else {
-                empty(accent: accent)
+                empty(accent: accent, linked: entry.linked)
             }
         }
         .foregroundStyle(.white)
@@ -225,14 +231,19 @@ struct NowPlayingView: View {
         }
     }
 
-    private func empty(accent: Color) -> some View {
+    private func empty(accent: Color, linked: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: "music.note")
                 .font(.title2.weight(.bold))
                 .foregroundStyle(accent)
             Spacer(minLength: 0)
-            Text("Nothing playing")
+            Text(linked ? "Nothing playing" : "Can't see Vela")
                 .font(.subheadline.weight(.bold))
+            if !linked {
+                Text("Open Vela › Settings › Diagnostics")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.7))
+            }
             Button(intent: ShuffleAllIntent()) {
                 Label("Shuffle All", systemImage: "shuffle")
                     .font(.caption.weight(.bold))

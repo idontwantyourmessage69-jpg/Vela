@@ -78,26 +78,17 @@ struct RecapBanners: View {
 enum RecapReminder {
     static let identifier = "vela.monthlyRecap"
 
-    /// Asks for permission if needed, then schedules a reminder on the 1st of every month at 10am.
+    /// Asks for permission if needed. The notifications themselves are scheduled by `refresh`
+    /// (on the 1st at 10 am, with that month's numbers).
     static func enable() async -> Bool {
         let center = UNUserNotificationCenter.current()
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-        guard granted else { return false }
-        let content = UNMutableNotificationContent()
-        content.title = "Your monthly recap is ready"
-        content.body = "Open Vela to see last month's top songs, artists and listening time."
-        content.sound = .default
-        var when = DateComponents()
-        when.day = 1
-        when.hour = 10
-        let request = UNNotificationRequest(identifier: identifier, content: content,
-                                            trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: true))
-        try? await center.add(request)
-        return true
+        if granted { UserDefaults.standard.set(true, forKey: "monthlyReminder") }
+        return granted
     }
 
     static func disable() {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier, identifier + ".1", identifier + ".2"])
     }
 }
 

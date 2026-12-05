@@ -368,6 +368,7 @@ struct StatsView: View {
                 header(range, report: report)
                 RecapBanners { recap = $0 }
                 GoalCard()
+                StreakCard(events: StatsReport.filter(history.events, library: library, source: source))
                 periodPicker
                 navigator(range)
 
@@ -384,6 +385,7 @@ struct StatsView: View {
                     whenYouListen(report)
                     highlights(report)
                 }
+                MoodMapCard(events: StatsReport.filter(history.events, library: library, source: source))
                 AchievementsCard()
                 libraryCard
             }
@@ -393,6 +395,12 @@ struct StatsView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: period) { _ in offset = 0 }
+        .onReceive(NotificationRouter.shared.$openMonthlyRecap) { open in
+            guard open else { return }
+            NotificationRouter.shared.openMonthlyRecap = false
+            recap = RecapRequest(range: StatsCalendar.range(.month, offset: -1),
+                                 previousRange: StatsCalendar.range(.month, offset: -2), period: .month, source: .all)
+        }
         .fullScreenCover(item: $recap) { request in
             RecapView(range: request.range, previousRange: request.previousRange,
                       period: request.period, source: request.source)
@@ -409,7 +417,10 @@ struct StatsView: View {
                             RecapReminder.disable()
                             monthlyReminder = false
                         } else {
-                            Task { monthlyReminder = await RecapReminder.enable() }
+                            Task {
+                                monthlyReminder = await RecapReminder.enable()
+                                RecapReminder.refresh(history: history, library: library)
+                            }
                         }
                     } label: {
                         Label(monthlyReminder ? "Monthly Recap Reminder: On" : "Monthly Recap Reminder: Off",
@@ -569,13 +580,12 @@ struct StatsView: View {
         let topDay = report.weekdays.max(by: { $0.minutes < $1.minutes })
         return StatsCard(title: "When You Listen") {
             VStack(alignment: .leading, spacing: 14) {
+                ListeningClock(hours: report.hours)
                 if let topHour, topHour.minutes > 0 {
-                    Text("Mostly around **\(topHour.label)**")
+                    Text("Your busiest hour: **\(topHour.label)**")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                BucketChart(buckets: report.hours,
-                            axisLabels: report.hours.filter { $0.id % 6 == 0 }.map(\.label), height: 110)
                 if period != .day {
                     Divider()
                     if let topDay, topDay.minutes > 0 {
@@ -646,16 +656,10 @@ struct StatsView: View {
     // MARK: Highlights
 
     private func highlights(_ report: StatsReport) -> some View {
-        let streak = StatsReport.streaks(StatsReport.filter(history.events, library: library, source: source))
         let dayFormatter = DateFormatter()
         dayFormatter.dateFormat = "EEE, MMM d"
         return StatsCard(title: "Highlights") {
             VStack(alignment: .leading, spacing: 12) {
-                HighlightRow(symbol: "flame.fill",
-                             text: streak.current > 0
-                                ? "**\(streak.current)-day** listening streak"
-                                : "No current streak \u{2014} play something today to start one",
-                             detail: "Longest: \(streak.longest) day\(streak.longest == 1 ? "" : "s")")
                 if let peak = report.peakDay, period != .day {
                     HighlightRow(symbol: "calendar",
                                  text: "Biggest day: **\(dayFormatter.string(from: peak.date))**",

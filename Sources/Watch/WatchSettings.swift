@@ -32,7 +32,8 @@ enum SponsorCategory: String, CaseIterable, Identifiable {
     /// The settings as a script for the page.
     static var pageSettingsScript: String {
         let list = enabledSet.map { "'\($0.rawValue)'" }.joined(separator: ",")
-        return "window.__velaSponsorBlock = { enabled: \(isOn), categories: [\(list)] };"
+        let hideShorts = UserDefaults.standard.object(forKey: "hideShorts") as? Bool ?? true
+        return "window.__velaSponsorBlock = { enabled: \(isOn), categories: [\(list)] }; window.__velaHideShorts = \(hideShorts);"
     }
 
     static func name(for raw: String) -> String {
@@ -46,6 +47,7 @@ struct WatchSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("autoPiP") private var autoPiP = true
     @AppStorage("sbEnabled") private var sponsorBlock = true
+    @AppStorage("hideShorts") private var hideShorts = true
     @State private var categories = SponsorCategory.enabledSet
 
     var body: some View {
@@ -59,6 +61,12 @@ struct WatchSettingsSheet: View {
                     Text("This Session")
                 } footer: {
                     Text("Ad and tracking requests are blocked before they load, ad data is removed from videos before they play, promo cards and popups are hidden, and any ad that slips through is muted and skipped.")
+                }
+
+                Section {
+                    Toggle("Hide Shorts", isOn: $hideShorts)
+                } footer: {
+                    Text("Removes Shorts from the home page, search, subscriptions and the tab bar. A Short you open from a link plays as a normal video.")
                 }
 
                 Section {
@@ -94,6 +102,7 @@ struct WatchSettingsSheet: View {
                 }
             }
             .onChange(of: sponsorBlock) { _ in apply() }
+            .onChange(of: hideShorts) { _ in apply() }
             .onChange(of: categories) { _ in apply() }
         }
         .tint(.watchAccent)

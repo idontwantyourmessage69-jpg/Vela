@@ -140,7 +140,7 @@ final class WatchModel: NSObject, ObservableObject {
 
     /// Pushes changed SponsorBlock settings into open pages (new pages get them at load).
     func applySponsorBlockSettings() {
-        let js = SponsorCategory.pageSettingsScript + " if (window.__velaSBReset) window.__velaSBReset(); 0"
+        let js = SponsorCategory.pageSettingsScript + " if (window.__velaSBReset) window.__velaSBReset(); if (window.__velaApplyShorts) window.__velaApplyShorts(); 0"
         for view in [webView, parkedWebView].compactMap({ $0 }) {
             view.evaluateJavaScript(js, completionHandler: nil)
         }

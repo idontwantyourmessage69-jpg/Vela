@@ -53,7 +53,13 @@ struct MusicHomeView: View {
             onExit()
         }
         .tint(.listenAccent)
-        .onAppear { ui.searchYouTube = onSearchYouTube }
+        .onAppear {
+            ui.searchYouTube = onSearchYouTube
+            if NotificationRouter.shared.openMonthlyRecap { tab = .stats }
+        }
+        .onReceive(NotificationRouter.shared.$openMonthlyRecap) { open in
+            if open { tab = .stats }
+        }
         .task { await library.refresh() }
         .onChange(of: scenePhase) { phase in
             // Pick up files dropped in via the Files app while we were in the background.

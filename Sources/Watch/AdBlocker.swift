@@ -97,11 +97,34 @@ enum AdBlocker {
         "ytm-enforcement-message-view-model",
     ]
 
+    /// Shorts shelves, tiles, the Shorts tab and Shorts in search (hidden while "Hide Shorts" is on).
+    static let shortsSelectors = [
+        "ytm-reel-shelf-renderer",
+        "ytm-reel-item-renderer",
+        "ytm-shorts-lockup-view-model",
+        "ytm-shorts-lockup-view-model-v2",
+        "ytm-rich-section-renderer:has(ytm-reel-shelf-renderer)",
+        "ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model)",
+        "ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2)",
+        "grid-shelf-view-model:has(ytm-shorts-lockup-view-model)",
+        "grid-shelf-view-model:has(ytm-shorts-lockup-view-model-v2)",
+        "ytm-item-section-renderer:has(> lazy-list > ytm-reel-shelf-renderer:only-child)",
+        "ytm-video-with-context-renderer:has(a[href^=\"/shorts/\"])",
+        "ytm-compact-video-renderer:has(a[href^=\"/shorts/\"])",
+        "ytm-rich-item-renderer:has(a[href^=\"/shorts/\"])",
+        "ytm-pivot-bar-item-renderer:has(.pivot-shorts)",
+        "ytd-reel-shelf-renderer",
+        "ytd-rich-shelf-renderer[is-shorts]",
+        "ytd-guide-entry-renderer:has(a[title=\"Shorts\"])",
+        "ytd-mini-guide-entry-renderer:has(a[title=\"Shorts\"])",
+    ]
+
     // MARK: - 2 + 3. Page script
 
     static var pageScript: String {
         let css = cssSelectors.joined(separator: ",\n") + " { display: none !important; }"
             + "\nytm-rich-item-renderer:has(ytm-ad-slot-renderer), ytm-rich-item-renderer:has(ad-slot-renderer) { display: none !important; }"
+            + "\n" + shortsSelectors.map { "html.vela-no-shorts " + $0 }.joined(separator: ",\n") + " { display: none !important; }"
         return scriptTemplate.replacingOccurrences(of: "__VELA_CSS__", with: css.replacingOccurrences(of: "`", with: ""))
     }
 
@@ -197,6 +220,22 @@ enum AdBlocker {
         (document.head || document.documentElement).appendChild(style);
       };
       addStyle();
+
+      // ---- Hide Shorts (Watch Settings): hide them in feeds and search, and open any Short as a normal video ----
+      window.__velaApplyShorts = () => {
+        const on = window.__velaHideShorts !== false;
+        document.documentElement.classList.toggle('vela-no-shorts', on);
+        if (on && location.pathname.startsWith('/shorts/')) {
+          const id = location.pathname.split('/')[2];
+          if (id) location.replace('/watch?v=' + id);
+        }
+      };
+      window.__velaApplyShorts();
+      let lastShortsPath = location.pathname;
+      setInterval(() => {
+        if (location.pathname !== lastShortsPath) { lastShortsPath = location.pathname; window.__velaApplyShorts(); }
+        else if (!document.documentElement.classList.contains('vela-no-shorts') && window.__velaHideShorts !== false) window.__velaApplyShorts();
+      }, 700);
       document.addEventListener('DOMContentLoaded', addStyle);
 
       // ---- 3. Skip any ad that still plays ----

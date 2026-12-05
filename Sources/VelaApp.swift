@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct VelaApp: App {
@@ -8,11 +9,11 @@ struct VelaApp: App {
     @StateObject private var history: ListeningHistory
 
     init() {
-        let library = MusicLibrary()
-        let history = ListeningHistory()
-        _library = StateObject(wrappedValue: library)
-        _history = StateObject(wrappedValue: history)
-        _player = StateObject(wrappedValue: PlayerController(library: library, history: history))
+        // Shared with the widget buttons (see AppServices), so both drive the same player.
+        _library = StateObject(wrappedValue: AppServices.library)
+        _history = StateObject(wrappedValue: AppServices.history)
+        _player = StateObject(wrappedValue: AppServices.player)
+        UNUserNotificationCenter.current().delegate = NotificationRouter.shared
     }
 
     @Environment(\.scenePhase) private var scenePhase
@@ -28,6 +29,8 @@ struct VelaApp: App {
                     if phase != .active {
                         player.saveSession()
                         library.flush()
+                        RecapReminder.refresh(history: history, library: library)
+                        WidgetBridge.shared.update(player: player, library: library)
                     }
                 }
                 .preferredColorScheme(.dark)
@@ -47,6 +50,7 @@ struct RootView: View {
     /// Watch's page, created the first time Watch opens and kept while switching modes.
     @State private var watchModel: WatchModel?
     @AppStorage("theme") private var theme: AppTheme = .vela
+    @ObservedObject private var router = NotificationRouter.shared
 
     var body: some View {
         ZStack {
@@ -70,6 +74,10 @@ struct RootView: View {
         }
         // A new theme redraws everything in its colours (Watch's page is kept).
         .id(theme)
+        // The monthly recap notification was tapped: go to Listen (which opens Stats and the recap).
+        .onChange(of: router.openMonthlyRecap) { open in
+            if open { switchTo(.music) }
+        }
         .onOpenURL { url in
             Task {
                 if url.scheme?.lowercased() == "vela" {

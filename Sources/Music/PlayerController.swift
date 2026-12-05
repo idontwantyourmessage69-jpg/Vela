@@ -790,6 +790,7 @@ final class PlayerController: ObservableObject {
     }
 
     private func updateNowPlaying() {
+        WidgetBridge.shared.update(player: self, library: library)
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return

@@ -78,9 +78,15 @@ struct ListeningClock: View {
     }
 
     static func personality(_ hours: [StatsReport.Bucket]) -> Personality? {
-        let total = hours.reduce(0) { $0 + $1.minutes }
+        var byHour = [Int: Double]()
+        for bucket in hours { byHour[bucket.id, default: 0] += Double(bucket.minutes) }
+        let total: Double = byHour.values.reduce(0, +)
         guard total > 0 else { return nil }
-        func share(_ range: [Int]) -> Double { range.reduce(0) { $0 + (hours.first { $0.id == $1 }?.minutes ?? 0) } / total }
+        func share(_ range: [Int]) -> Double {
+            var sum = 0.0
+            for hour in range { sum += byHour[hour] ?? 0 }
+            return sum / total
+        }
         let options = [
             Personality(name: "Early bird", symbol: "sunrise.fill", share: share(Array(5..<10)), phrase: "before 10 am"),
             Personality(name: "Daytime listener", symbol: "sun.max.fill", share: share(Array(10..<17)), phrase: "between 10 am and 5 pm"),
@@ -89,8 +95,13 @@ struct ListeningClock: View {
         ]
         // Hour spans differ in length, so compare against an even spread.
         let lengths = [5.0, 7.0, 4.0, 8.0]
-        let best = zip(options, lengths).max { $0.0.share / $0.1 < $1.0.share / $1.1 }
-        return best?.0
+        var best: Personality?
+        var bestScore = -1.0
+        for (option, length) in zip(options, lengths) {
+            let score: Double = option.share / length
+            if score > bestScore { bestScore = score; best = option }
+        }
+        return best
     }
 
     var body: some View {

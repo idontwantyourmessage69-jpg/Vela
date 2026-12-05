@@ -122,9 +122,13 @@ enum AdBlocker {
     // MARK: - 2 + 3. Page script
 
     static var pageScript: String {
-        let css = cssSelectors.joined(separator: ",\n") + " { display: none !important; }"
-            + "\nytm-rich-item-renderer:has(ytm-ad-slot-renderer), ytm-rich-item-renderer:has(ad-slot-renderer) { display: none !important; }"
-            + "\n" + shortsSelectors.map { "html.vela-no-shorts " + $0 }.joined(separator: ",\n") + " { display: none !important; }"
+        let hide = " { display: none !important; }"
+        let shorts: [String] = shortsSelectors.map { (s: String) -> String in "html.vela-no-shorts " + s }
+        var parts: [String] = []
+        parts.append(cssSelectors.joined(separator: ",\n") + hide)
+        parts.append("ytm-rich-item-renderer:has(ytm-ad-slot-renderer), ytm-rich-item-renderer:has(ad-slot-renderer)" + hide)
+        parts.append(shorts.joined(separator: ",\n") + hide)
+        let css = parts.joined(separator: "\n")
         return scriptTemplate.replacingOccurrences(of: "__VELA_CSS__", with: css.replacingOccurrences(of: "`", with: ""))
     }
 

@@ -74,7 +74,7 @@ struct RootView: View {
                 }
             case .browse?:
                 if let browseModel {
-                    BrowseView(model: browseModel, onExit: backToLauncher)
+                    WebBrowseView(model: browseModel, onExit: backToLauncher)
                         .transition(.move(edge: .trailing))
                 }
             case .music?:

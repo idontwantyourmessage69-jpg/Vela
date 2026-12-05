@@ -15,7 +15,7 @@ extension Color {
 }
 
 /// Browse mode: any website, with ads, trackers and (optionally) cookie banners blocked.
-struct BrowseView: View {
+struct WebBrowseView: View {
     @ObservedObject var model: BrowseModel
     let onExit: () -> Void
     @State private var address = ""

@@ -200,7 +200,9 @@ final class BrowseModel: NSObject, ObservableObject {
     func goForward() {
         if showStart, webView.url != nil { showStart = false } else { webView.goForward() }
     }
-    func reloadOrStop() { isLoading ? webView.stopLoading() : webView.reload() }
+    func reloadOrStop() {
+        if isLoading { webView.stopLoading() } else { webView.reload() }
+    }
     func goStart() { showStart = true }
 
     func findInPage() {

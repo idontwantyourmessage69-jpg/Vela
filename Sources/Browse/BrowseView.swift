@@ -57,7 +57,8 @@ struct WebBrowseView: View {
         .background(Color.black.ignoresSafeArea())
         .sheet(isPresented: $showSettings) { BrowseSettingsView(model: model) }
         .onChange(of: editing) { isEditing in
-            if isEditing { address = model.showStart ? "" : (model.url?.absoluteString ?? "") }
+            // Start typing with the page's full address (easy to edit); clear it again when done.
+            address = isEditing && !model.showStart ? (model.url?.absoluteString ?? "") : ""
         }
     }
 
@@ -80,38 +81,30 @@ struct WebBrowseView: View {
                 Image(systemName: model.isPrivate ? "eye.slash.fill" : (model.rulesActive && model.blockingOnCurrentSite ? "lock.shield.fill" : "globe"))
                     .font(.caption.weight(.bold))
                     .foregroundStyle(model.isPrivate ? Color.purple : Color.browseAccent)
-                if editing {
-                    TextField("Search or enter address", text: $address)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.webSearch)
-                        .submitLabel(.go)
-                        .focused($editing)
-                        .onSubmit {
-                            model.go(address)
-                            editing = false
-                        }
-                    if !address.isEmpty {
-                        Button { address = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        }
+                // Always a real text field (it can only take focus if it exists). While not typing,
+                // it's empty and its placeholder shows the site you're on.
+                TextField("", text: $address, prompt: Text(displayAddress).foregroundColor(model.showStart ? .secondary : .white))
+                    .font(.subheadline)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.webSearch)
+                    .submitLabel(.go)
+                    .focused($editing)
+                    .onSubmit {
+                        model.go(address)
+                        editing = false
                     }
-                } else {
-                    Button {
-                        editing = true
-                    } label: {
-                        Text(displayAddress)
-                            .font(.subheadline)
-                            .foregroundStyle(model.showStart ? .secondary : .primary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                if editing && !address.isEmpty {
+                    Button { address = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
             .frame(height: 38)
             .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { editing = true }
 
             if editing {
                 Button("Cancel") { editing = false }

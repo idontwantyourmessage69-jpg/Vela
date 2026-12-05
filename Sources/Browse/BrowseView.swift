@@ -66,17 +66,6 @@ struct WebBrowseView: View {
 
     private var addressBar: some View {
         HStack(spacing: 10) {
-            Button {
-                Haptics.tap()
-                onExit()
-            } label: {
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color.browseAccent)
-                    .frame(width: 34, height: 34)
-            }
-            .accessibilityLabel("Back to the Vela menu")
-
             HStack(spacing: 6) {
                 Image(systemName: model.isPrivate ? "eye.slash.fill" : (model.rulesActive && model.blockingOnCurrentSite ? "lock.shield.fill" : "globe"))
                     .font(.caption.weight(.bold))
@@ -132,6 +121,14 @@ struct WebBrowseView: View {
 
     private var toolbar: some View {
         HStack {
+            // Back to the Vela menu, bottom-left like Watch and Listen.
+            toolButton("square.grid.2x2", enabled: true) {
+                Haptics.tap()
+                editing = false
+                onExit()
+            }
+            .accessibilityLabel("Switch mode")
+            Spacer()
             toolButton("chevron.backward", enabled: !model.showStart || model.canGoBack) { model.goBack() }
             Spacer()
             toolButton("chevron.forward", enabled: model.canGoForward || (model.showStart && model.url != nil)) { model.goForward() }

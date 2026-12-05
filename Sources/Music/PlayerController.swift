@@ -77,7 +77,15 @@ final class PlayerController: ObservableObject {
     /// Set when a song ends on its own, so the next load doesn't count it as skipped.
     private var endedNaturally = false
 
+    /// Songs heard this session, newest first (the queue's History section).
+    @Published private(set) var recentlyPlayed: [Track] = []
+
     private func beginSession(_ track: Track) {
+        if let previous = session, previous.track.id != track.id, previous.seconds >= 5 {
+            recentlyPlayed.removeAll { $0.id == previous.track.id }
+            recentlyPlayed.insert(previous.track, at: 0)
+            if recentlyPlayed.count > 50 { recentlyPlayed.removeLast(recentlyPlayed.count - 50) }
+        }
         commitSession()
         session = (track, Date(), 0)
         lastTick = nil
@@ -303,6 +311,13 @@ final class PlayerController: ObservableObject {
         }
     }
 
+    /// Plays a song from History again, right now, then carries on with the queue.
+    func replay(_ track: Track) {
+        guard let i = index else { play([track]); return }
+        playNext([track])
+        jump(to: i + 1)
+    }
+
     func jump(to i: Int) {
         guard queue.indices.contains(i) else { return }
         finishFadeOut()
@@ -462,6 +477,7 @@ final class PlayerController: ObservableObject {
                     await MainActor.run {
                         guard self.loadToken == token else { return }
                         self.status = "Couldn't stream: \(error.localizedDescription)"
+                        Diagnostics.log("Couldn't stream \u{201C}\(track.title)\u{201D}: \(error.localizedDescription)", area: "Listen")
                     }
                 }
             }
@@ -496,6 +512,7 @@ final class PlayerController: ObservableObject {
                 guard let self, self.player.currentItem === item else { return }
                 if let cachedVideoID { StreamCache.remove(cachedVideoID) }
                 self.status = "Couldn't play: \(message)"
+                Diagnostics.log("Couldn't play: \(message)", area: "Listen")
             }
         }
         player.replaceCurrentItem(with: item)
@@ -506,6 +523,7 @@ final class PlayerController: ObservableObject {
                 spectrum.makePrimary(handle)
             }
             ensureLevelMeasured(track, item: item)
+            library.analyseSoon(track.id)
         }
         pruneTapHandles()
         if autoplay {

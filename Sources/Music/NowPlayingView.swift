@@ -216,6 +216,15 @@ struct NowPlayingView: View {
                 Text(track.album)
                     .font(.footnote)
                     .lineLimit(1)
+                // Tempo meter: the song's BPM and key, with a dot that blinks on the beat.
+                if let analysis = track.analysis {
+                    HStack(spacing: 5) {
+                        if analysis.hasSteadyBeat { BeatDot(analysis: analysis) }
+                        Text("\(analysis.tempoText) · \(MusicalKey.shortName(analysis.key)) · \(MusicalKey.camelotName(analysis.key))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             Spacer()
             Menu {
@@ -384,16 +393,63 @@ struct NowPlayingView: View {
     }
 }
 
-/// The queue, shown in place of the artwork. Swipe to remove, drag to reorder.
+/// A small dot that flashes on each beat of the song playing.
+struct BeatDot: View {
+    @EnvironmentObject private var player: PlayerController
+    let analysis: SongAnalysis
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.isPlaying)) { _ in
+            let flash: Double = {
+                guard player.isPlaying else { return 0 }
+                var phase = (player.preciseTime - analysis.beatOffset) / analysis.beatPeriod
+                phase -= floor(phase)
+                return exp(-phase * 7)
+            }()
+            Circle()
+                .fill(Color.listenAccent.opacity(0.25 + 0.75 * flash))
+                .frame(width: 6, height: 6)
+                .scaleEffect(1 + 0.5 * flash)
+        }
+        .frame(width: 9, height: 9)
+    }
+}
+
+/// The queue, shown in place of the artwork: what you've heard (tap to hear again), what's playing,
+/// and what's next (swipe to remove, drag to reorder).
 struct QueueList: View {
     @EnvironmentObject private var player: PlayerController
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list
+                .onAppear { proxy.scrollTo("nowPlaying", anchor: .top) }
+        }
+    }
+
+    private var list: some View {
         List {
+            if !player.recentlyPlayed.isEmpty {
+                Section("History") {
+                    // Oldest at the top, so the list reads down into Now Playing.
+                    ForEach(Array(player.recentlyPlayed.prefix(25).reversed().enumerated()), id: \.offset) { _, track in
+                        Button {
+                            Haptics.tap()
+                            player.replay(track)
+                        } label: {
+                            TrackRow(track: track)
+                                .opacity(0.7)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                    }
+                }
+            }
             if let current = player.current {
                 Section("Now Playing") {
                     TrackRow(track: current)
                         .listRowBackground(Color.clear)
+                        .id("nowPlaying")
                 }
             }
             Section("Up Next") {

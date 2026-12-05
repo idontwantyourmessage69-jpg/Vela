@@ -67,6 +67,15 @@ struct TrackRow: View {
     let track: Track
     /// Shows a track number instead of artwork (album view).
     var number: Int? = nil
+    @Environment(\.showsTempo) private var showsTempo
+
+    private func subtitle(_ track: Track) -> String {
+        if showsTempo {
+            guard let a = track.analysis else { return "\(track.artist) · not analysed yet" }
+            return "\(track.artist) · \(a.tempoText) · \(MusicalKey.shortName(a.key)) (\(MusicalKey.camelotName(a.key)))"
+        }
+        return number == nil ? "\(track.artist) · \(track.album)" : track.artist
+    }
 
     var body: some View {
         // Queue copies can be stale; show the library's latest name / like state.
@@ -94,7 +103,7 @@ struct TrackRow: View {
                 Text(track.title)
                     .lineLimit(1)
                     .foregroundStyle(isCurrent ? Color.listenAccent : Color.primary)
-                Text(number == nil ? "\(track.artist) · \(track.album)" : track.artist)
+                Text(subtitle(track))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -388,4 +397,16 @@ struct AirPlayButton: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+private struct ShowsTempoKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Song rows show tempo and key instead of the album (lists sorted by tempo or key).
+    var showsTempo: Bool {
+        get { self[ShowsTempoKey.self] }
+        set { self[ShowsTempoKey.self] = newValue }
+    }
 }

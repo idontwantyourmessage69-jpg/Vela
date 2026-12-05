@@ -47,6 +47,25 @@ struct SongInfoSheet: View {
                     row("Added", Self.dateFormatter.string(from: song.dateAdded))
                 }
 
+                Section {
+                    if let a = song.analysis {
+                        row("Tempo", a.tempoText + (a.hasSteadyBeat ? "" : " (loose beat)"))
+                        row("Key", "\(MusicalKey.name(a.key)) · \(MusicalKey.camelotName(a.key))")
+                        row("Energy", "\(Int((a.energy * 100).rounded()))%")
+                    } else if song.analysisFailed == true {
+                        Text("Vela couldn't work out this song's tempo and key.").foregroundStyle(.secondary)
+                    } else if library.analysisURL(for: song) == nil {
+                        Text("Tempo and key are worked out once this song has played.").foregroundStyle(.secondary)
+                    } else {
+                        Text("Tempo and key haven't been worked out yet.").foregroundStyle(.secondary)
+                    }
+                    if library.analysisURL(for: song) != nil {
+                        Button(song.analysis == nil ? "Analyse Now" : "Analyse Again") { library.reanalyse([song.id]) }
+                    }
+                } header: {
+                    Text("Sound")
+                }
+
                 Section("File") {
                     row("Source", song.isStream ? "Streams from YouTube" : song.isFromYouTube ? "Saved from YouTube" : "Your file")
                     if !song.isStream {

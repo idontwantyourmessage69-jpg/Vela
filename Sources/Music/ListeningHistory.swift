@@ -69,9 +69,22 @@ final class ListeningHistory: ObservableObject {
         save()
     }
 
+    /// Replaces the history with a backup's.
+    func restore(_ restored: [PlayEvent]) {
+        events = restored.sorted { $0.start < $1.start }
+        save()
+    }
+
+    private static let saveQueue = DispatchQueue(label: "vela.history.save", qos: .utility)
+
+    /// Encodes and writes off the main thread (years of listening is a big file).
     private func save() {
-        if let data = try? JSONEncoder().encode(events) {
-            try? data.write(to: file, options: .atomic)
+        let snapshot = events
+        let file = self.file
+        Self.saveQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: file, options: .atomic)
+            }
         }
     }
 }

@@ -21,6 +21,10 @@ struct Track: Identifiable, Codable, Hashable {
     var detailsChecked: Bool?
     /// Volume levelling gain for this song, in dB (measured once).
     var levelGainDB: Double?
+    /// Tempo, beat, key and energy, worked out by listening to the song (see AudioAnalyzer).
+    var analysis: SongAnalysis?
+    /// Listening failed (unreadable file, or no audio); not tried again unless asked.
+    var analysisFailed: Bool?
 
     var isLiked: Bool { likedAt != nil }
     var isStream: Bool { remoteVideoID != nil }

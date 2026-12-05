@@ -32,6 +32,12 @@ enum StreamCache {
         return url
     }
 
+    /// Empties the cache (songs are fetched again when played).
+    static func clear() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files { try? FileManager.default.removeItem(at: file) }
+    }
+
     static func remove(_ videoID: String) {
         try? FileManager.default.removeItem(at: file(for: videoID))
     }

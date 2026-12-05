@@ -15,7 +15,7 @@ struct Lyrics: Codable {
 
 /// Time-synced lyrics from LRCLIB (free, community-run), cached on the phone per song.
 enum LyricsService {
-    private static let folder: URL = {
+    static let folder: URL = {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Vela/Lyrics", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -45,8 +45,18 @@ enum LyricsService {
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
         request.setValue("Vela music player (personal use)", forHTTPHeaderField: "User-Agent")
-        guard let result = try? await URLSession.shared.data(for: request),
-              (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let result: (Data, URLResponse)
+        do {
+            result = try await URLSession.shared.data(for: request)
+        } catch {
+            if (error as? URLError)?.code != .cancelled {
+                Diagnostics.log("Lyrics service unreachable: \(error.localizedDescription)", area: "Lyrics")
+            }
+            return nil
+        }
+        let code = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        if code >= 500 || code == 429 { Diagnostics.log("Lyrics service answered with error \(code)", area: "Lyrics") }
+        guard code == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: result.0)
     }
 

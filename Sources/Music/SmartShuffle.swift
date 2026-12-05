@@ -47,6 +47,7 @@ enum SmartShuffle {
         var newBoost = false
         var favour: Favour = .balanced
         var length: Length = .any
+        var harmonic = false
 
         static var current: Settings {
             let d = UserDefaults.standard
@@ -60,6 +61,7 @@ enum SmartShuffle {
             s.newBoost = d.object(forKey: "shuffleNewBoost") as? Bool ?? false
             s.favour = Favour(rawValue: d.string(forKey: "shuffleFavour") ?? "") ?? .balanced
             s.length = Length(rawValue: d.string(forKey: "shuffleLength") ?? "") ?? .any
+            s.harmonic = d.bool(forKey: "shuffleHarmonic")
             return s
         }
     }
@@ -116,7 +118,8 @@ enum SmartShuffle {
         let ordered = weightedShuffle(fresh) + weightedShuffle(recent)
 
         // 2. Spacing: take the next song that doesn't repeat a recent artist / album, if there is one.
-        guard settings.spreadArtists || settings.spreadAlbums else { return result + ordered }
+        //    Harmonic mixing: better still, one whose key and tempo blend with the song before.
+        guard settings.spreadArtists || settings.spreadAlbums || settings.harmonic else { return result + ordered }
         let artistGap = 3
         let albumGap = 4
         var remaining = ordered
@@ -124,11 +127,18 @@ enum SmartShuffle {
             let recentArtists = result.suffix(artistGap).map { $0.artist.lowercased() }
             let recentAlbums = result.suffix(albumGap).filter { $0.album != "Unknown Album" }.map(\.albumKey)
             // Only look a little ahead, so the weighting above still mostly decides the order.
-            let window = remaining.prefix(25)
-            let pick = window.firstIndex { candidate in
+            let window = remaining.prefix(settings.harmonic ? 40 : 25)
+            func spaced(_ candidate: Track) -> Bool {
                 !(settings.spreadArtists && recentArtists.contains(candidate.artist.lowercased()))
                     && !(settings.spreadAlbums && candidate.album != "Unknown Album" && recentAlbums.contains(candidate.albumKey))
-            } ?? remaining.startIndex
+            }
+            let previous = result.last?.analysis
+            func flows(_ candidate: Track) -> Bool {
+                guard let previous, let next = candidate.analysis else { return false }
+                return MusicalKey.compatible(previous.key, next.key) && MusicalKey.tempoCompatible(previous.bpm, next.bpm)
+            }
+            let harmonicPick = settings.harmonic && previous != nil ? window.firstIndex(where: { spaced($0) && flows($0) }) : nil
+            let pick = harmonicPick ?? window.firstIndex(where: spaced) ?? remaining.startIndex
             result.append(remaining.remove(at: pick))
         }
         return result
@@ -146,6 +156,7 @@ struct ShuffleSettingsView: View {
     @AppStorage("shuffleNewBoost") private var newBoost = false
     @AppStorage("shuffleFavour") private var favour: SmartShuffle.Favour = .balanced
     @AppStorage("shuffleLength") private var length: SmartShuffle.Length = .any
+    @AppStorage("shuffleHarmonic") private var harmonic = false
 
     var body: some View {
         Form {
@@ -178,6 +189,15 @@ struct ShuffleSettingsView: View {
                     Toggle("Spread Out Albums", isOn: $spreadAlbums)
                 } footer: {
                     Text("Avoids the same artist within 3 songs and the same album within 4, when possible.")
+                }
+
+                Section {
+                    Toggle("Harmonic Mixing", isOn: $harmonic)
+                } header: {
+                    Text("Flow")
+                } footer: {
+                    Text("Each song leads into one in a key that blends with it (on the Camelot wheel) at a similar tempo, when there's one nearby. "
+                         + "Uses the tempo and key Vela works out for each song.")
                 }
 
                 Section {

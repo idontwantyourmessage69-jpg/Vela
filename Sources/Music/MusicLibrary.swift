@@ -9,7 +9,10 @@ import UIKit
 /// Application Support, out of the user's sight.
 final class MusicLibrary: ObservableObject {
     @Published private(set) var tracks: [Track] = [] {
-        didSet { byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        didSet {
+            byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            albumsCache = nil
+        }
     }
     @Published private(set) var playlists: [Playlist] = []
     @Published private(set) var isScanning = false
@@ -18,11 +21,15 @@ final class MusicLibrary: ObservableObject {
 
     let documents: URL
     let musicFolder: URL
-    private let artworkFolder: URL
+    let artworkFolder: URL
     private let indexFile: URL
     private let artworkCache = NSCache<NSString, UIImage>()
     private var rescanRequested = false
     private var byID: [UUID: Track] = [:]
+    /// Albums are grouped once per change to the library, not on every screen redraw.
+    private var albumsCache: [Album]?
+    private var saveWork: DispatchWorkItem?
+    private static let saveQueue = DispatchQueue(label: "vela.library.save", qos: .utility)
 
     init() {
         let fm = FileManager.default
@@ -54,6 +61,13 @@ final class MusicLibrary: ObservableObject {
     }
 
     var albums: [Album] {
+        if let albumsCache { return albumsCache }
+        let built = buildAlbums()
+        albumsCache = built
+        return built
+    }
+
+    private func buildAlbums() -> [Album] {
         let named = tracks.filter { $0.album != "Unknown Album" }
         let groups = Dictionary(grouping: named) { $0.albumKey }
         return groups.map { key, items in
@@ -139,6 +153,9 @@ final class MusicLibrary: ObservableObject {
             added.append(track)
         }
         save()
+
+        // Tempo / key / energy for new songs, in the background.
+        startAnalysis()
 
         // Songs saved from YouTube usually lack album details: look them up in the background.
         let autoDetails = UserDefaults.standard.object(forKey: "autoDetails") as? Bool ?? true
@@ -557,10 +574,152 @@ final class MusicLibrary: ObservableObject {
         playlists = index.playlists
     }
 
+    /// Saves shortly after the last change, encoding off the main thread, so a burst of edits
+    /// (or background analysis of a big library) doesn't write the whole index every time.
     private func save() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.write(wait: false) }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// Writes any pending changes now (when the app goes to the background).
+    func flush() {
+        guard let work = saveWork else { return }
+        work.cancel()
+        saveWork = nil
+        write(wait: true)
+    }
+
+    private func write(wait: Bool) {
+        saveWork = nil
         let index = Index(tracks: tracks, playlists: playlists)
-        if let data = try? JSONEncoder().encode(index) {
-            try? data.write(to: indexFile, options: .atomic)
+        let file = indexFile
+        let job = {
+            if let data = try? JSONEncoder().encode(index) {
+                try? data.write(to: file, options: .atomic)
+            }
+        }
+        if wait { Self.saveQueue.sync(execute: job) } else { Self.saveQueue.async(execute: job) }
+    }
+
+    // MARK: - Backup and restore
+
+    /// Everything the index holds, for a backup.
+    var snapshot: (tracks: [Track], playlists: [Playlist]) { (tracks, playlists) }
+
+    func artworkData(_ id: UUID) -> Data? {
+        try? Data(contentsOf: artworkURL(id))
+    }
+
+    /// Replaces the index with a backup's. Songs whose files aren't on this phone drop out at the next scan.
+    @MainActor
+    func restore(tracks restored: [Track], playlists restoredPlaylists: [Playlist], artwork: [UUID: Data]) async {
+        for (id, data) in artwork {
+            try? data.write(to: artworkURL(id), options: .atomic)
+        }
+        artworkCache.removeAllObjects()
+        tracks = restored
+        playlists = restoredPlaylists
+        write(wait: true)
+        await refresh()
+    }
+
+    /// Deletes cover art left behind by songs that are gone. Returns the bytes freed.
+    @discardableResult
+    func removeUnusedArtwork() -> Int64 {
+        let known = Set(tracks.map { $0.id.uuidString })
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: artworkFolder, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        var freed: Int64 = 0
+        for file in files where !known.contains(file.deletingPathExtension().lastPathComponent) {
+            freed += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            try? fm.removeItem(at: file)
+        }
+        return freed
+    }
+
+    // MARK: - Song analysis (tempo, key, energy)
+
+    /// Progress while songs are being listened to in the background.
+    @Published private(set) var analysisProgress: (done: Int, total: Int)?
+    private var analysisTask: Task<Void, Never>?
+    /// Songs to do before the rest (the one playing).
+    private var analysisFirst: [UUID] = []
+
+    static var analysisEnabled: Bool { UserDefaults.standard.object(forKey: "analyzeSongs") as? Bool ?? true }
+
+    /// The file to listen to: the song itself, or a streamed song's cached copy.
+    func analysisURL(for track: Track) -> URL? {
+        if let videoID = track.remoteVideoID {
+            let file = StreamCache.file(for: videoID)
+            return FileManager.default.fileExists(atPath: file.path) ? file : nil
+        }
+        return fileURL(for: track)
+    }
+
+    var pendingAnalysis: [Track] {
+        tracks.filter { $0.analysis == nil && $0.analysisFailed != true && analysisURL(for: $0) != nil }
+    }
+
+    /// Analyses this song next (works even in Low Power Mode, for the song playing).
+    func analyseSoon(_ id: UUID) {
+        guard Self.analysisEnabled, byID[id]?.analysis == nil else { return }
+        analysisFirst.removeAll { $0 == id }
+        analysisFirst.insert(id, at: 0)
+        startAnalysis()
+    }
+
+    /// Forgets a song's analysis and listens again.
+    func reanalyse(_ ids: [UUID]) {
+        for i in tracks.indices where ids.contains(tracks[i].id) {
+            tracks[i].analysis = nil
+            tracks[i].analysisFailed = nil
+        }
+        analysisFirst.insert(contentsOf: ids, at: 0)
+        save()
+        startAnalysis(force: true)
+    }
+
+    func startAnalysis(force: Bool = false) {
+        guard analysisTask == nil, Self.analysisEnabled || force else { return }
+        analysisTask = Task { @MainActor [weak self] in
+            await self?.runAnalysis(force: force)
+            self?.analysisTask = nil
+            self?.analysisProgress = nil
+        }
+    }
+
+    func stopAnalysis() {
+        analysisTask?.cancel()
+    }
+
+    @MainActor
+    private func runAnalysis(force: Bool) async {
+        var done = 0
+        while !Task.isCancelled {
+            let pending = pendingAnalysis
+            guard !pending.isEmpty else { break }
+            var next: Track?
+            while next == nil, let id = analysisFirst.first {
+                analysisFirst.removeFirst()
+                next = pending.first { $0.id == id }
+            }
+            // Low Power Mode: only the song you're playing; the rest waits.
+            if next == nil, force || !ProcessInfo.processInfo.isLowPowerModeEnabled { next = pending.first }
+            guard let track = next, let url = analysisURL(for: track) else { break }
+            analysisProgress = (done, done + pending.count)
+            let result = await Task.detached(priority: .utility) { await AudioAnalyzer.analyze(url) }.value
+            if let i = tracks.firstIndex(where: { $0.id == track.id }) {
+                if let result {
+                    tracks[i].analysis = result
+                } else {
+                    tracks[i].analysisFailed = true
+                    Diagnostics.log("Couldn't analyse \u{201C}\(track.title)\u{201D}", area: "Analysis")
+                }
+                save()
+            }
+            done += 1
         }
     }
 }

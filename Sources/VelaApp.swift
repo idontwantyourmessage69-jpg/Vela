@@ -25,7 +25,10 @@ struct VelaApp: App {
                 .environmentObject(history)
                 .onChange(of: scenePhase) { phase in
                     // Remember the queue and position whenever Vela leaves the screen.
-                    if phase != .active { player.saveSession() }
+                    if phase != .active {
+                        player.saveSession()
+                        library.flush()
+                    }
                 }
                 .preferredColorScheme(.dark)
         }

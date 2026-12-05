@@ -53,12 +53,13 @@ enum VisualizerRenderer {
         time: Double,
         style: VisualizerStyle,
         palette: VisualizerPalette,
-        detailed: Bool
+        detailed: Bool,
+        pulse: Double = 0
     ) {
         guard !levels.isEmpty, size.width > 0, size.height > 0 else { return }
         switch style {
-        case .ring: drawRing(context, size: size, levels: levels, time: time, palette: palette, detailed: detailed)
-        case .sphere: drawSphere(context, size: size, levels: levels, time: time, palette: palette, detailed: detailed)
+        case .ring: drawRing(context, size: size, levels: levels, time: time, palette: palette, detailed: detailed, pulse: pulse)
+        case .sphere: drawSphere(context, size: size, levels: levels, time: time, palette: palette, detailed: detailed, pulse: pulse)
         }
     }
 
@@ -73,10 +74,10 @@ enum VisualizerRenderer {
         var t: Double
     }
 
-    private static func drawRing(_ context: GraphicsContext, size: CGSize, levels: [Float], time: Double, palette: VisualizerPalette, detailed: Bool) {
+    private static func drawRing(_ context: GraphicsContext, size: CGSize, levels: [Float], time: Double, palette: VisualizerPalette, detailed: Bool, pulse: Double) {
         let bandCount = levels.count
         let barCount = bandCount * 2
-        let radius = Double(min(size.width, size.height)) * 0.31
+        let radius = Double(min(size.width, size.height)) * 0.31 * (1 + 0.05 * pulse)
         let center = CGPoint(x: size.width / 2, y: size.height * 0.58)
         let tilt = 0.42
         let distance = radius * 3.2
@@ -138,7 +139,7 @@ enum VisualizerRenderer {
 
         // Far half, then the glowing core, then the near half in front of it.
         for bar in bars where bar.depth > 0 { drawBar(bar) }
-        drawCore(glow, center: CGPoint(x: center.x, y: center.y - radius * 0.32), radius: radius * (0.42 + bass * 0.3), bass: bass, palette: palette)
+        drawCore(glow, center: CGPoint(x: center.x, y: center.y - radius * 0.32), radius: radius * (0.42 + bass * 0.3 + pulse * 0.12), bass: max(bass, pulse * 0.8), palette: palette)
         for bar in bars where bar.depth <= 0 { drawBar(bar) }
     }
 
@@ -152,10 +153,11 @@ enum VisualizerRenderer {
         var t: Double
     }
 
-    private static func drawSphere(_ context: GraphicsContext, size: CGSize, levels: [Float], time: Double, palette: VisualizerPalette, detailed: Bool) {
+    private static func drawSphere(_ context: GraphicsContext, size: CGSize, levels: [Float], time: Double, palette: VisualizerPalette, detailed: Bool, pulse: Double) {
         let bandCount = levels.count
         let count = detailed ? 320 : 110
-        let radius = Double(min(size.width, size.height)) * 0.30
+        // On the beat the whole globe swells a little, then settles.
+        let radius = Double(min(size.width, size.height)) * 0.30 * (1 + 0.07 * pulse)
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let distance = radius * 3.5
         let spin = time * 0.3
@@ -188,7 +190,7 @@ enum VisualizerRenderer {
 
         var glow = context
         glow.blendMode = .plusLighter
-        drawCore(glow, center: center, radius: radius * (0.55 + bass * 0.35), bass: bass, palette: palette)
+        drawCore(glow, center: center, radius: radius * (0.55 + bass * 0.35 + pulse * 0.15), bass: max(bass, pulse * 0.8), palette: palette)
 
         let dotBase = radius * (detailed ? 0.022 : 0.04)
         for dot in dots {
@@ -271,6 +273,9 @@ final class LevelSmoother {
 /// to the audio. Paused: powers down to the still white sphere.
 struct LiveVisualizer: View {
     @EnvironmentObject private var player: PlayerController
+    @ObservedObject private var power = PowerState.shared
+    @AppStorage("visualizerSaver") private var saverMode: VisualizerSaver = .auto
+    @AppStorage("beatPulse") private var beatPulse = true
     let style: VisualizerStyle
     let seed: UInt64
     var detailed = true
@@ -278,18 +283,82 @@ struct LiveVisualizer: View {
 
     var body: some View {
         let playing = player.isPlaying
-        TimelineView(.animation(minimumInterval: playing ? nil : 1.0 / 20, paused: false)) { timeline in
+        let saving = saverMode.isActive(power)
+        // Battery saver: 30 frames a second instead of the screen's full rate, and the lighter drawing.
+        let interval: Double? = playing ? (saving ? 1.0 / 30 : nil) : (saving ? 1.0 / 8 : 1.0 / 20)
+        // Beat lock: only for songs with a clear, analysed beat.
+        let beat = beatPulse ? player.current?.analysis.flatMap { $0.hasSteadyBeat ? $0 : nil } : nil
+        TimelineView(.animation(minimumInterval: interval, paused: false)) { timeline in
             Canvas { context, size in
                 let time = timeline.date.timeIntervalSinceReferenceDate
                 let raw = playing ? player.spectrum.snapshot() : nil
                 let levels = smoother.update(raw: raw, time: time, count: AudioSpectrum.bandCount, playing: playing)
                 let life = smoother.life
+                var pulse = 0.0
+                if playing, let beat {
+                    // Where we are between beats (0 = on the beat), from the exact playback position.
+                    var phase = (player.preciseTime - beat.beatOffset) / beat.beatPeriod
+                    phase -= floor(phase)
+                    pulse = exp(-phase * 6) * life
+                }
                 // Powered off it's always the sphere; the chosen shape takes over as it comes alive.
                 let shape: VisualizerStyle = life < 0.5 ? .sphere : style
                 VisualizerRenderer.draw(context, size: size, levels: levels, time: smoother.spin + Double(seed % 100),
-                                        style: shape, palette: VisualizerPalette(seed: seed, life: life), detailed: detailed)
+                                        style: shape, palette: VisualizerPalette(seed: seed, life: life),
+                                        detailed: detailed && !saving, pulse: pulse)
             }
         }
+    }
+}
+
+/// When the visualizer saves battery.
+enum VisualizerSaver: String, CaseIterable, Identifiable {
+    case auto, always, off
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .auto: return "When Battery Is Low"
+        case .always: return "Always"
+        case .off: return "Never"
+        }
+    }
+
+    func isActive(_ power: PowerState) -> Bool {
+        switch self {
+        case .auto: return power.isLow
+        case .always: return true
+        case .off: return false
+        }
+    }
+}
+
+/// Low Power Mode and battery level, kept current.
+final class PowerState: ObservableObject {
+    static let shared = PowerState()
+
+    @Published private(set) var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @Published private(set) var batteryLevel: Float = -1
+    @Published private(set) var charging = false
+    private var tokens: [NSObjectProtocol] = []
+
+    /// Low Power Mode on, or under 20% and not charging.
+    var isLow: Bool { lowPowerMode || (!charging && batteryLevel >= 0 && batteryLevel <= 0.2) }
+
+    private init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        update()
+        let center = NotificationCenter.default
+        for name in [Notification.Name.NSProcessInfoPowerStateDidChange, UIDevice.batteryLevelDidChangeNotification,
+                     UIDevice.batteryStateDidChangeNotification] {
+            tokens.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.update() })
+        }
+    }
+
+    private func update() {
+        lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        batteryLevel = UIDevice.current.batteryLevel
+        let state = UIDevice.current.batteryState
+        charging = state == .charging || state == .full
     }
 }
 

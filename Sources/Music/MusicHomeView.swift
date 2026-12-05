@@ -135,19 +135,32 @@ struct ListenSettingsSheet: View {
     @AppStorage("artMode") private var artMode: ArtMode = .visualizer
     @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
     @AppStorage("autoDetails") private var autoDetails = true
+    @AppStorage("analyzeSongs") private var analyzeSongs = true
+    @AppStorage("visualizerSaver") private var visualizerSaver: VisualizerSaver = .auto
+    @AppStorage("beatPulse") private var beatPulse = true
     @State private var lastResult: String?
 
     var body: some View {
         let missing = library.tracks.filter { $0.album == "Unknown Album" && $0.detailsChecked != true }
         NavigationStack {
             Form {
-                Section("Look") {
+                Section {
                     Picker("Artwork", selection: $artMode) {
                         ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
                     }
                     Picker("Visualizer Shape", selection: $visualizerStyle) {
                         ForEach(VisualizerStyle.allCases) { Text($0.label).tag($0) }
                     }
+                    Toggle("Pulse on the Beat", isOn: $beatPulse)
+                    Picker("Battery Saver", selection: $visualizerSaver) {
+                        ForEach(VisualizerSaver.allCases) { Text($0.label).tag($0) }
+                    }
+                } header: {
+                    Text("Look")
+                } footer: {
+                    Text("Pulse on the Beat locks the visualizer to the song's beat once its tempo is known. "
+                         + "Battery Saver draws the visualizer more simply at a lower frame rate; "
+                         + "\u{201C}When Battery Is Low\u{201D} means Low Power Mode or under 20% and not charging.")
                 }
 
                 ThemeSection()
@@ -192,6 +205,44 @@ struct ListenSettingsSheet: View {
                          + "Looks songs without an album up in Apple's music catalogue and fills in album, artist, track number, year and cover art. "
                          + "\(missing.count) song\(missing.count == 1 ? " hasn't" : "s haven't") been looked up yet. "
                          + "Songs that aren't found keep their details; long-press an album or use Edit Info to try again.")
+                }
+
+                Section {
+                    Toggle("Work Out Tempo and Key", isOn: $analyzeSongs)
+                        .onChange(of: analyzeSongs) { on in
+                            if on { library.startAnalysis() } else { library.stopAnalysis() }
+                        }
+                    if let progress = library.analysisProgress {
+                        HStack {
+                            Text("Listening to songs…")
+                            Spacer()
+                            Text("\(progress.done)/\(progress.total)")
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            ProgressView()
+                        }
+                    } else if analyzeSongs, !library.pendingAnalysis.isEmpty {
+                        Button("Analyse \(library.pendingAnalysis.count) Songs Now") { library.startAnalysis(force: true) }
+                    }
+                } header: {
+                    Text("Tempo and Key")
+                } footer: {
+                    Text("Vela listens to each song once, on the phone, to find its tempo, key and energy. "
+                         + "They power tempo sorting, Harmonic Mixing, Energy Flow and the beat pulse. "
+                         + "In Low Power Mode only the song playing is analysed.")
+                }
+
+                Section {
+                    NavigationLink {
+                        BackupView()
+                    } label: {
+                        Label("Backup and Restore", systemImage: "externaldrive")
+                    }
+                    NavigationLink {
+                        DiagnosticsView()
+                    } label: {
+                        Label("Diagnostics and Storage", systemImage: "stethoscope")
+                    }
                 }
 
                 Section {
@@ -423,13 +474,40 @@ struct SongsView: View {
     @State private var sort: SongSort = .title
     @State private var importing = false
     @State private var expandedAlbums = Set<String>()
+    @State private var tempoRange: TempoRange = .any
 
     enum SongSort: String, CaseIterable, Identifiable {
         case title = "Title"
         case artist = "Artist"
         case recent = "Recently Added"
+        case tempo = "Tempo"
+        case key = "Key"
         var id: String { rawValue }
     }
+
+    enum TempoRange: String, CaseIterable, Identifiable {
+        case any = "Any Tempo"
+        case slow = "Slow (under 90)"
+        case medium = "Medium (90–120)"
+        case fast = "Fast (120–140)"
+        case veryFast = "Very Fast (140+)"
+        var id: String { rawValue }
+
+        func contains(_ track: Track) -> Bool {
+            guard self != .any else { return true }
+            guard let bpm = track.analysis?.bpm else { return false }
+            switch self {
+            case .any: return true
+            case .slow: return bpm < 90
+            case .medium: return bpm >= 90 && bpm < 120
+            case .fast: return bpm >= 120 && bpm < 140
+            case .veryFast: return bpm >= 140
+            }
+        }
+    }
+
+    /// Tempo / key sorting and tempo filtering list songs one by one (albums would mix tempos).
+    private var flat: Bool { sort == .tempo || sort == .key || tempoRange != .any }
 
     var body: some View {
         Group {
@@ -445,6 +523,7 @@ struct SongsView: View {
                         SearchYouTubeRow(query: search)
                     }
                 }
+                .environment(\.showsTempo, flat)
                 .searchable(text: $search, prompt: "Songs, artists, albums")
                 .refreshable { await library.refresh() }
             }
@@ -455,8 +534,11 @@ struct SongsView: View {
                     Picker("Sort by", selection: $sort) {
                         ForEach(SongSort.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    Picker("Tempo", selection: $tempoRange) {
+                        ForEach(TempoRange.allCases) { Text($0.rawValue).tag($0) }
+                    }
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                    Image(systemName: tempoRange == .any ? "arrow.up.arrow.down" : "line.3.horizontal.decrease.circle.fill")
                 }
                 Button { importing = true } label: {
                     Image(systemName: "plus")
@@ -476,7 +558,18 @@ struct SongsView: View {
         let albumGroups = albums.map { SongGroup(id: "album:" + $0.id, album: $0, tracks: $0.tracks) }
         var items: [SongGroup]
 
-        if search.isEmpty {
+        if flat {
+            let query = search
+            items = library.tracks
+                .filter { tempoRange.contains($0) }
+                .filter {
+                    query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
+                        || $0.artist.localizedCaseInsensitiveContains(query)
+                        || $0.album.localizedCaseInsensitiveContains(query)
+                }
+                .map { SongGroup(id: "song:" + $0.id.uuidString, album: nil, tracks: [$0]) }
+                .sorted(by: order)
+        } else if search.isEmpty {
             let inAlbums = Set(albums.flatMap { $0.tracks.map(\.id) })
             let singles = library.tracks
                 .filter { !inAlbums.contains($0.id) }
@@ -516,13 +609,34 @@ struct SongsView: View {
             return (a.sortArtist.lowercased(), a.sortTitle.lowercased()) < (b.sortArtist.lowercased(), b.sortTitle.lowercased())
         case .recent:
             return a.latestAdded > b.latestAdded
+        case .tempo, .key:
+            guard let x = a.tracks.first, let y = b.tracks.first else { return false }
+            return Self.tempoOrder(x, y, byKey: sort == .key)
+        }
+    }
+
+    /// Analysed songs first, by tempo (or Camelot key, then tempo); the rest by title.
+    static func tempoOrder(_ x: Track, _ y: Track, byKey: Bool) -> Bool {
+        switch (x.analysis, y.analysis) {
+        case let (a?, b?):
+            if byKey {
+                let ca = MusicalKey.camelot(a.key), cb = MusicalKey.camelot(b.key)
+                if ca.number != cb.number { return ca.number < cb.number }
+                if ca.minor != cb.minor { return ca.minor }
+            }
+            return a.bpm < b.bpm
+        case (_?, nil): return true
+        case (nil, _?): return false
+        case (nil, nil): return x.title.localizedCaseInsensitiveCompare(y.title) == .orderedAscending
         }
     }
 
     /// Every song in the current sort order (for the Play / Shuffle buttons at the top).
     private var allSorted: [Track] {
-        let tracks = library.tracks
+        let tracks = library.tracks.filter { tempoRange.contains($0) }
         switch sort {
+        case .tempo, .key:
+            return tracks.sorted { Self.tempoOrder($0, $1, byKey: sort == .key) }
         case .title:
             return tracks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         case .artist:
@@ -817,6 +931,25 @@ struct PlaylistsView: View {
                         Text("\(library.likedTracks.count) song\(library.likedTracks.count == 1 ? "" : "s")")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            NavigationLink {
+                EnergyFlowView()
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "chart.line.uptrend.xyaxis")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 54, height: 54)
+                        .background(
+                            LinearGradient(colors: [.orange, .listenAccent], startPoint: .bottomLeading, endPoint: .topTrailing),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Energy Flow").font(.body.weight(.semibold))
+                        Text("Warm up, peak, cool down…").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

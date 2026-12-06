@@ -18,8 +18,43 @@ enum OrbWeather: String, Codable, CaseIterable {
                  "sleep", "chill", "calm", "lofi", "ambient", "stargazing"],
     ]
 
-    /// The first tag that means something to the orb.
+    /// Moods you've picked for your own words (Orb › Tag Moods), stored as tag → mood name.
+    /// "none" means that word leaves the orb alone.
+    static let customKey = "orbTagMoods"
+
+    static var custom: [String: OrbWeather] {
+        let raw = UserDefaults.standard.dictionary(forKey: customKey) as? [String: String] ?? [:]
+        var result: [String: OrbWeather] = [:]
+        for (tag, name) in raw { if let mood = OrbWeather(rawValue: name) { result[tag] = mood } }
+        return result
+    }
+
+    static func setCustom(_ mood: OrbWeather?, for tag: String) {
+        var raw = UserDefaults.standard.dictionary(forKey: customKey) as? [String: String] ?? [:]
+        raw[tag.lowercased()] = mood?.rawValue
+        UserDefaults.standard.set(raw, forKey: customKey)
+    }
+
+    /// The mood a word gives by itself (ignoring your own picks).
+    static func automatic(for tag: String) -> OrbWeather {
+        builtIn(tags: [tag])
+    }
+
+    /// The first tag that means something to the orb (your own picks win).
     static func from(tags: [String]) -> OrbWeather {
+        let mine = custom
+        for tag in tags {
+            if let picked = mine[tag.lowercased()] {
+                if picked == .none { continue }
+                return picked
+            }
+            let auto = builtIn(tags: [tag])
+            if auto != .none { return auto }
+        }
+        return .none
+    }
+
+    private static func builtIn(tags: [String]) -> OrbWeather {
         for tag in tags {
             let lower = tag.lowercased()
             let squashed = lower.filter { $0.isLetter }
@@ -42,6 +77,30 @@ enum OrbWeather: String, Codable, CaseIterable {
         case .sun: return 0.12
         case .hearts: return 0.94
         case .stars: return 0.7
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .none: return "No Mood"
+        case .fire: return "Fire"
+        case .rain: return "Rain"
+        case .snow: return "Snow"
+        case .sun: return "Sun"
+        case .hearts: return "Hearts"
+        case .stars: return "Stars"
+        }
+    }
+
+    var emoji: String {
+        switch self {
+        case .none: return "\u{26AA}"
+        case .fire: return "\u{1F525}"
+        case .rain: return "\u{1F327}\u{FE0F}"
+        case .snow: return "\u{2744}\u{FE0F}"
+        case .sun: return "\u{2600}\u{FE0F}"
+        case .hearts: return "\u{1F497}"
+        case .stars: return "\u{2728}"
         }
     }
 

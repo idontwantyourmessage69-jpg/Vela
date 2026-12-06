@@ -174,6 +174,7 @@ struct ListenSettingsSheet: View {
                     Toggle("Pet Orb on the Launcher", isOn: $orbEnabled)
                     if orbEnabled {
                         Toggle("Pet Orb in Now Playing", isOn: $orbNowPlaying)
+                        NavigationLink("Pet Orb Tag Moods") { OrbTagMoodsView() }
                     }
                     Picker("Battery Saver", selection: $visualizerSaver) {
                         ForEach(VisualizerSaver.allCases) { Text($0.label).tag($0) }

@@ -225,6 +225,18 @@ struct OrbSheet: View {
                         }
                     }
 
+                    NavigationLink {
+                        OrbTagMoodsView()
+                    } label: {
+                        HStack {
+                            Label("Tag Moods", systemImage: "tag")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                        .padding(14)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                     Toggle("Show on the Launcher", isOn: $enabled)
                         .padding(14)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

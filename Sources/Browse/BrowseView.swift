@@ -5,6 +5,7 @@ import WebKit
 extension Color {
     /// Browse's colour: the theme's Listen colour turned a third of the way round the colour wheel.
     static var browseAccent: Color {
+        if let mood = MoodTheme.browse { return mood }
         let rgb = AppTheme.current.listenRGB
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(red: rgb.0 / 255, green: rgb.1 / 255, blue: rgb.2 / 255, alpha: 1).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
@@ -19,6 +20,8 @@ extension Color {
 /// Browse mode: any website in tabs, with ads, trackers and (optionally) cookie banners blocked.
 struct WebBrowseView: View {
     @ObservedObject var model: BrowseModel
+    @ObservedObject private var mood = MoodLive.shared
+    @AppStorage("moodTheme") private var moodOn = false
     let onExit: () -> Void
     @State private var address = ""
     @FocusState private var editing: Bool
@@ -503,6 +506,8 @@ struct TabSwitcherView: View {
 /// Favourites as glowing letter tiles, then recently visited sites.
 struct BrowseStartPage: View {
     @ObservedObject var model: BrowseModel
+    @ObservedObject private var mood = MoodLive.shared
+    @AppStorage("moodTheme") private var moodOn = false
     private let columns = [GridItem(.adaptive(minimum: 72), spacing: 14)]
 
     var body: some View {

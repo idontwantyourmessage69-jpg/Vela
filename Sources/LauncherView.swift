@@ -2,6 +2,8 @@ import SwiftUI
 
 struct LauncherView: View {
     let onPick: (AppMode) -> Void
+    @ObservedObject private var mood = MoodLive.shared
+    @AppStorage("moodTheme") private var moodOn = false
     @AppStorage("orbEnabled") private var orbEnabled = true
     @AppStorage("launcherOrder") private var orderRaw = ""
     @AppStorage("launcherHidden") private var hiddenRaw = ""

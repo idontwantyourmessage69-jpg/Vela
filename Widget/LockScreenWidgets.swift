@@ -173,7 +173,7 @@ struct NowPlayingLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NowPlayingAttributes.self) { context in
             LiveLockScreenView(state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.78))
+                .activityBackgroundTint(Color(hue: context.state.songHue, saturation: 0.55, brightness: 0.22).opacity(0.86))
                 .activitySystemActionForegroundColor(.white)
                 .widgetURL(URL(string: "vela://listen"))
         } dynamicIsland: { context in

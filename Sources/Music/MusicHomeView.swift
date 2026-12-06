@@ -25,6 +25,8 @@ struct MusicHomeView: View {
     @EnvironmentObject private var player: PlayerController
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var ui = MusicUIState()
+    @ObservedObject private var mood = MoodLive.shared
+    @AppStorage("moodTheme") private var moodOn = false
     @State private var tab: ListenTab = .songs
 
     enum ListenTab: Hashable { case vela, songs, albums, playlists, stats }

@@ -6,6 +6,8 @@ import WebKit
 struct VideoHomeView: View {
     /// Kept by the app between mode switches, so Watch reopens on the same page.
     @ObservedObject var model: WatchModel
+    @ObservedObject private var mood = MoodLive.shared
+    @AppStorage("moodTheme") private var moodOn = false
     let onExit: () -> Void
     @EnvironmentObject private var player: PlayerController
     @State private var showSettings = false

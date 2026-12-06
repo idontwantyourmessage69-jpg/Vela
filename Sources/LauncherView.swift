@@ -40,6 +40,8 @@ struct LauncherView: View {
                 .animation(.spring(response: 0.4, dampingFraction: 0.8), value: orbEnabled)
                 .padding(.bottom, 8)
 
+                ExpiryBanner()
+
                 ForEach(modes) { mode in
                     ModeCard(
                         title: mode.title,

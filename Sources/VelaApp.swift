@@ -15,6 +15,7 @@ struct VelaApp: App {
         _player = StateObject(wrappedValue: AppServices.player)
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
         Task { @MainActor in LiveActivityBridge.startWatchingForClose() }
+        AppExpiry.scheduleReminder()
     }
 
     @Environment(\.scenePhase) private var scenePhase
@@ -33,6 +34,7 @@ struct VelaApp: App {
                         player.saveSession()
                         library.flush()
                         RecapReminder.refresh(history: history, library: library)
+                        AppExpiry.scheduleReminder()
                         WidgetBridge.shared.update(player: player, library: library)
                         OrbWidgetBridge.update(history: history, library: library)
                     }

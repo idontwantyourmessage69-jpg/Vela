@@ -10,6 +10,7 @@ final class MusicUIState: ObservableObject {
     /// True while a list is in Select mode; the mini player steps aside so the selection bar isn't covered.
     @Published var isSelecting = false
     @Published var songInfo: Track?
+    @Published var tagTracks: TrackSelection?
     /// Opens Watch on YouTube search results for a query.
     var searchYouTube: ((String) -> Void)?
 }
@@ -76,6 +77,9 @@ struct MusicHomeView: View {
         }
         .sheet(item: $ui.songInfo) { track in
             SongInfoSheet(track: track)
+        }
+        .sheet(item: $ui.tagTracks) { selection in
+            TagSongsSheet(tracks: selection.tracks)
         }
         .confirmationDialog(
             deleteTitle,
@@ -424,6 +428,10 @@ struct TrackListScreen<Header: View>: View {
                 }
                 barButton(allLiked ? "Unlike" : "Like", symbol: allLiked ? "heart.slash" : "heart") {
                     library.toggleLike(chosen.map(\.id))
+                    finish()
+                }
+                barButton("Tag", symbol: "tag") {
+                    ui.tagTracks = TrackSelection(tracks: chosen)
                     finish()
                 }
                 barButton("Edit", symbol: "pencil") {
@@ -994,6 +1002,22 @@ struct PlaylistsView: View {
                 }
             }
             .onDelete { library.deletePlaylists(at: $0) }
+
+            // Tags: your own labels, each one a mix.
+            let tags = library.allTags
+            if !tags.isEmpty {
+                Section {
+                    ForEach(tags, id: \.self) { tag in
+                        NavigationLink {
+                            TagMixView(tag: tag)
+                        } label: {
+                            TagRow(tag: tag, count: library.tracks(tagged: tag).count)
+                        }
+                    }
+                } header: {
+                    Text("Tags")
+                }
+            }
         }
         .listStyle(.plain)
         .alert("New Playlist", isPresented: $creating) {

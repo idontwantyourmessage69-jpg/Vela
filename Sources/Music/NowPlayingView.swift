@@ -15,6 +15,7 @@ struct NowPlayingView: View {
     @State private var infoTarget: Track?
     @State private var showEqualizer = false
     @State private var showShuffleSettings = false
+    @State private var tagTarget: TrackSelection?
     @AppStorage("beatHaptics") private var beatHaptics = false
     @AppStorage("orbEnabled") private var orbEnabled = true
     @AppStorage("orbNowPlaying") private var orbNowPlaying = true
@@ -40,6 +41,9 @@ struct NowPlayingView: View {
         }
         .sheet(item: $editTarget) { selection in
             EditTracksSheet(tracks: selection.tracks)
+        }
+        .sheet(item: $tagTarget) { selection in
+            TagSongsSheet(tracks: selection.tracks)
         }
         .sheet(item: $artistTarget) { ref in
             NavigationStack {
@@ -239,6 +243,9 @@ struct NowPlayingView: View {
             Menu {
                 Button { addTarget = TrackSelection(tracks: [track]) } label: {
                     Label("Add to Playlist…", systemImage: "music.note.list")
+                }
+                Button { tagTarget = TrackSelection(tracks: [track]) } label: {
+                    Label("Tags…", systemImage: "tag")
                 }
                 Button { editTarget = TrackSelection(tracks: [track]) } label: {
                     Label("Edit Info…", systemImage: "pencil")

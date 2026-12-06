@@ -242,6 +242,9 @@ struct TrackItem: View {
         Button { ui.addToPlaylist = TrackSelection(tracks: [track]) } label: {
             Label("Add to Playlist…", systemImage: "music.note.list")
         }
+        Button { ui.tagTracks = TrackSelection(tracks: [track]) } label: {
+            Label(track.tagList.isEmpty ? "Tags…" : "Tags: " + track.tagList.joined(separator: ", "), systemImage: "tag")
+        }
         Button { ui.editTracks = TrackSelection(tracks: [track]) } label: {
             Label("Edit Info…", systemImage: "pencil")
         }

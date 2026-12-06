@@ -25,6 +25,8 @@ struct Track: Identifiable, Codable, Hashable {
     var analysis: SongAnalysis?
     /// Listening failed (unreadable file, or no audio); not tried again unless asked.
     var analysisFailed: Bool?
+    /// Your own labels ("gym", "rainy"…), lower-case. Optional so older library files still load.
+    var tags: [String]?
 
     var isLiked: Bool { likedAt != nil }
     var isStream: Bool { remoteVideoID != nil }

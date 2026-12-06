@@ -120,6 +120,31 @@ final class MusicLibrary: ObservableObject {
         save()
     }
 
+    /// Adds a tag to these songs, or takes it off them.
+    func setTag(_ tag: String, on ids: Set<UUID>, _ on: Bool) {
+        for i in tracks.indices where ids.contains(tracks[i].id) {
+            var list = tracks[i].tags ?? []
+            if on {
+                if !list.contains(tag) { list.append(tag) }
+            } else {
+                list.removeAll { $0 == tag }
+            }
+            tracks[i].tags = list.isEmpty ? nil : list
+        }
+        save()
+    }
+
+    /// Renames a tag on every song (nil deletes it).
+    func renameTag(_ tag: String, to newName: String?) {
+        for i in tracks.indices where tracks[i].tags?.contains(tag) == true {
+            var list = tracks[i].tags ?? []
+            list.removeAll { $0 == tag }
+            if let newName, !list.contains(newName) { list.append(newName) }
+            tracks[i].tags = list.isEmpty ? nil : list
+        }
+        save()
+    }
+
     // MARK: - Scanning and importing
 
     /// Syncs the index with what's on disk: adds new files, drops missing ones.

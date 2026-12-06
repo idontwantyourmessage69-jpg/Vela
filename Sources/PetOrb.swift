@@ -18,6 +18,7 @@ extension OrbStats {
         for event in events { total += event.seconds }
         stats.totalHours = total / 3600
 
+        stats.born = events.min(by: { $0.start < $1.start })?.start
         let now = Date()
         let calendar = Calendar.current
         if let last = events.max(by: { $0.start < $1.start }) {
@@ -64,6 +65,14 @@ extension OrbStats {
 
 // MARK: - On the launcher
 
+extension OrbWeather {
+    /// The mood from the tags of the song playing right now.
+    @MainActor static func current(player: PlayerController, library: MusicLibrary) -> OrbWeather {
+        guard player.isPlaying, let track = player.current else { return .none }
+        return from(tags: library.track(track.id)?.tagList ?? track.tagList)
+    }
+}
+
 /// The orb with its status line, for the launcher header.
 struct LauncherOrb: View {
     @EnvironmentObject private var history: ListeningHistory
@@ -72,6 +81,7 @@ struct LauncherOrb: View {
     @AppStorage("orbName") private var name = "Wisp"
     @AppStorage("orbLook") private var lookRaw = OrbLook.spark.rawValue
     @AppStorage("orbSeenLooks") private var seenLooks = "spark"
+    @AppStorage("orbBirthdayCheered") private var cheeredYear = 0
     @State private var pokedAt = Date.distantPast
     @State private var showSheet = false
 
@@ -79,12 +89,13 @@ struct LauncherOrb: View {
         let stats = OrbStats.compute(history: history, library: library)
         let look = OrbLook(rawValue: lookRaw) ?? .spark
         let hasNew = Self.hasNewLook(stats: stats, seen: seenLooks)
+        let weather = OrbWeather.current(player: player, library: library)
         Button {
             Haptics.tap()
             pokedAt = Date()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSheet = true }
         } label: {
-            OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt)
+            OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather)
                 .frame(width: 96, height: 96)
                 .overlay(alignment: .topTrailing) {
                     if hasNew {
@@ -98,7 +109,16 @@ struct LauncherOrb: View {
                 }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(name), your pet orb. \(Self.status(name: name, stats: stats, playing: player.isPlaying))")
+        .accessibilityLabel("\(name), your pet orb. \(Self.status(name: name, stats: stats, playing: player.isPlaying, weather: weather))")
+        .onAppear {
+            // A happy buzz the first time you see it on its birthday.
+            let year = Calendar.current.component(.year, from: Date())
+            if stats.birthdayAge() != nil && cheeredYear != year {
+                cheeredYear = year
+                pokedAt = Date()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+        }
         .sheet(isPresented: $showSheet, onDismiss: {
             // A new name or look shows on the orb widget too.
             OrbWidgetBridge.update(history: history, library: library)
@@ -115,8 +135,11 @@ struct LauncherOrb: View {
         return false
     }
 
-    static func status(name: String, stats: OrbStats, playing: Bool) -> String {
-        if playing { return "\(name) is dancing" }
+    static func status(name: String, stats: OrbStats, playing: Bool, weather: OrbWeather = .none) -> String {
+        if let age = stats.birthdayAge() {
+            return "It\u{2019}s \(name)\u{2019}s \(orbOrdinal(age)) birthday! \u{1F382}"
+        }
+        if playing { return "\(name) is \(weather.doing)" }
         if stats.asleep { return "\(name) is asleep. Play something to wake it." }
         if stats.streak > 0 { return "\(name) is glowing · \(stats.streak)-day streak" }
         return "\(name) is waiting for a song today"
@@ -132,7 +155,8 @@ struct OrbStatusLine: View {
 
     var body: some View {
         let stats = OrbStats.compute(history: history, library: library)
-        Text(LauncherOrb.status(name: name, stats: stats, playing: player.isPlaying))
+        let weather = OrbWeather.current(player: player, library: library)
+        Text(LauncherOrb.status(name: name, stats: stats, playing: player.isPlaying, weather: weather))
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(2)
@@ -145,6 +169,7 @@ struct OrbSheet: View {
     let stats: OrbStats
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var library: MusicLibrary
     @AppStorage("orbName") private var name = "Wisp"
     @AppStorage("orbLook") private var lookRaw = OrbLook.spark.rawValue
     @AppStorage("orbSeenLooks") private var seenLooks = "spark"
@@ -155,10 +180,11 @@ struct OrbSheet: View {
 
     var body: some View {
         let look = OrbLook(rawValue: lookRaw) ?? .spark
+        let weather = OrbWeather.current(player: player, library: library)
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt)
+                    OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather)
                         .frame(width: 220, height: 220)
                         .onTapGesture {
                             Haptics.tap()
@@ -168,7 +194,7 @@ struct OrbSheet: View {
                         .font(.title.weight(.heavy))
                         .multilineTextAlignment(.center)
                         .submitLabel(.done)
-                    Text("\(stats.stageName) · \(LauncherOrb.status(name: name, stats: stats, playing: player.isPlaying))")
+                    Text("\(stats.stageName) · \(LauncherOrb.status(name: name, stats: stats, playing: player.isPlaying, weather: weather))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -182,6 +208,13 @@ struct OrbSheet: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    if let born = stats.born {
+                        Label("Born \(born.formatted(date: .long, time: .omitted)), the day you first played music in Vela",
+                              systemImage: "birthday.cake")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Looks").font(.title3.weight(.bold))
@@ -195,7 +228,7 @@ struct OrbSheet: View {
                     Toggle("Show on the Launcher", isOn: $enabled)
                         .padding(14)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    Text("It grows with your streak (\(stats.stageName) now; up to Star at 30 days), takes on the colour of the music you played this week, and falls asleep after a day and a half without music.")
+                    Text("It grows with your streak (\(stats.stageName) now; up to Star at 30 days), takes on the colour of the music you played this week, and falls asleep after a day and a half without music. Songs you've tagged change its mood while they play: "gym" sets it on fire, "rainy" brings a rain cloud, "summer" or "drive" some sun, "winter" snow, "love" hearts, and "night", "chill" or "focus" stars.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -297,8 +330,9 @@ struct NowPlayingOrb: View {
     }
 
     var body: some View {
+        let weather: OrbWeather = player.isPlaying ? OrbWeather.from(tags: library.track(track.id)?.tagList ?? track.tagList) : .none
         OrbView(stats: stats, look: OrbLook(rawValue: lookRaw) ?? .spark, playing: player.isPlaying,
-                pokedAt: pokedAt, beats: beatClock())
+                pokedAt: pokedAt, beats: beatClock(), weather: weather)
             .frame(width: 58, height: 58)
             .padding(.leading, 6)
             .padding(.bottom, 2)
@@ -323,7 +357,8 @@ enum OrbWidgetBridge {
         let state = OrbWidgetState(name: defaults.string(forKey: "orbName") ?? "Wisp",
                                    look: defaults.string(forKey: "orbLook") ?? OrbLook.spark.rawValue,
                                    stats: OrbStats.compute(history: history, library: library),
-                                   updated: Date())
+                                   updated: Date(),
+                                   weather: OrbWeather.current(player: AppServices.player, library: library))
         var compare = state
         compare.updated = .distantPast
         let key = try? JSONEncoder().encode(compare)

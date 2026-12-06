@@ -61,6 +61,25 @@ struct OrbStats: Equatable, Codable {
     var playedToday = false
     /// When music last played (the widget works out sleep from this as time passes).
     var lastHeard: Date? = nil
+    /// The first time you played anything in Vela (its birthday).
+    var born: Date? = nil
+
+    /// How many years old it turns today, if today is its birthday.
+    func birthdayAge(on date: Date = Date()) -> Int? {
+        guard let born else { return nil }
+        let calendar = Calendar.current
+        let b = calendar.dateComponents([.year, .month, .day], from: born)
+        let n = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let bornYear = b.year, let year = n.year, year > bornYear else { return nil }
+        if n.month == b.month && n.day == b.day { return year - bornYear }
+        // Born on 29 February: celebrates on the 28th in other years.
+        if b.month == 2 && b.day == 29 && n.month == 2 && n.day == 28,
+           let tomorrow = calendar.date(byAdding: .day, value: 1, to: date),
+           calendar.component(.month, from: tomorrow) == 3 {
+            return year - bornYear
+        }
+        return nil
+    }
 
     /// 0 (tiny ember) … 5 (star), from the current streak.
     var stage: Int {
@@ -84,6 +103,8 @@ struct OrbWidgetState: Codable {
     var look: String
     var stats: OrbStats
     var updated: Date
+    /// The mood from the playing song's tags.
+    var weather: OrbWeather? = nil
 }
 
 // MARK: - Drawing
@@ -100,22 +121,27 @@ struct OrbView: View {
     var beats: (() -> Double?)? = nil
     /// Fixed moment to draw (for still pictures such as the widget).
     var stillTime = 12.3
+    /// The mood from the playing song's tags (fire for "gym", rain for "rainy"…).
+    var weather: OrbWeather = .none
 
     var body: some View {
+        let party = stats.birthdayAge() != nil
         if animated {
             TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-                canvas(time: timeline.date.timeIntervalSinceReferenceDate)
+                canvas(time: timeline.date.timeIntervalSinceReferenceDate, party: party)
             }
         } else {
-            canvas(time: stillTime)
+            canvas(time: stillTime, party: party)
         }
     }
 
-    private func canvas(time: Double) -> some View {
+    private func canvas(time: Double, party: Bool) -> some View {
         let poke = max(0, 1 - Date().timeIntervalSince(pokedAt) / 0.6)
         let beat = beats?()
+        let painter = OrbPainter(stats: stats, look: look, playing: playing, time: time, poke: poke, beat: beat,
+                                 weather: weather, party: party)
         return Canvas { context, size in
-            OrbPainter(stats: stats, look: look, playing: playing, time: time, poke: poke, beat: beat).draw(in: &context, size: size)
+            painter.draw(in: &context, size: size)
         }
     }
 }
@@ -128,6 +154,8 @@ struct OrbPainter {
     let time: Double
     let poke: Double
     var beat: Double? = nil
+    var weather: OrbWeather = .none
+    var party = false
 
     /// 1 right on a beat, falling to 0 just after (for the hop).
     private var beatKick: Double {
@@ -139,7 +167,7 @@ struct OrbPainter {
     private var awake: Bool { playing || !stats.asleep }
 
     private func color(_ shift: Double = 0, saturation: Double = 0.75, brightness: Double = 1, opacity: Double = 1) -> Color {
-        var hue = stats.hue + shift
+        var hue = (weather.hue ?? stats.hue) + shift
         if look == .nova { hue += time * 0.05 }
         hue -= floor(hue)
         let sat = awake ? saturation : saturation * 0.35
@@ -155,6 +183,7 @@ struct OrbPainter {
         let radius = side * 0.3 * stageScale * breathe * (1 + 0.12 * sin(poke * .pi))
 
         drawGlow(&context, center: center, radius: radius)
+        drawWeatherBehind(&context, center: center, radius: radius, side: side, size: size)
         if look == .aurora { drawAurora(&context, center: center, radius: radius) }
         if look == .ringed { drawRing(&context, center: center, radius: radius, front: false) }
         if look == .moons { drawMoons(&context, center: center, radius: radius, front: false) }
@@ -166,6 +195,8 @@ struct OrbPainter {
         if look == .crown { drawCrown(&context, center: center, radius: radius) }
         drawSparks(&context, center: center, radius: radius, side: side)
         if !awake { drawSleep(&context, center: center, radius: radius) }
+        drawWeatherFront(&context, center: center, radius: radius, side: side, size: size)
+        if party { drawParty(&context, center: center, radius: radius, side: side, size: size) }
     }
 
     private func bob(_ side: Double) -> Double {

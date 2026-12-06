@@ -544,17 +544,20 @@ struct OrbWidgetView: View {
 
     private var orb: some View {
         OrbView(stats: stats, look: OrbLook(rawValue: entry.state?.look ?? "") ?? .spark,
-                playing: entry.playing, animated: false, stillTime: entry.pose)
+                playing: entry.playing, animated: false, stillTime: entry.pose,
+                weather: entry.playing ? (entry.state?.weather ?? .none) : .none)
     }
 
     private var status: String {
-        if entry.playing { return "\(name) is dancing" }
+        if let age = stats.birthdayAge(on: entry.date) { return "It\u{2019}s \(name)\u{2019}s \(orbOrdinal(age)) birthday! \u{1F382}" }
+        if entry.playing { return "\(name) is \((entry.state?.weather ?? .none).doing)" }
         if stats.asleep { return "\(name) is asleep. Play something to wake it." }
         if stats.streak > 0 { return "\(name) is glowing on a \(stats.streak)-day streak" }
         return "\(name) is waiting for a song today"
     }
 
     private var shortStatus: String {
+        if stats.birthdayAge(on: entry.date) != nil { return "Birthday! \u{1F382}" }
         if entry.playing { return "Dancing" }
         if stats.asleep { return "Asleep" }
         return stats.streak > 0 ? "\(stats.streak)-day streak" : "Waiting for music"

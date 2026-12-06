@@ -228,7 +228,7 @@ struct OrbSheet: View {
                     Toggle("Show on the Launcher", isOn: $enabled)
                         .padding(14)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    Text("It grows with your streak (\(stats.stageName) now; up to Star at 30 days), takes on the colour of the music you played this week, and falls asleep after a day and a half without music. Songs you've tagged change its mood while they play: {201C}gym{201D} sets it on fire, {201C}rainy{201D} brings a rain cloud, {201C}summer{201D} or {201C}drive{201D} some sun, {201C}winter{201D} snow, {201C}love{201D} hearts, and {201C}night{201D}, {201C}chill{201D} or {201C}focus{201D} stars.")
+                    Text("It grows with your streak (\(stats.stageName) now; up to Star at 30 days), takes on the colour of the music you played this week, and falls asleep after a day and a half without music. Songs you've tagged change its mood while they play: \u{201C}gym\u{201D} sets it on fire, \u{201C}rainy\u{201D} brings a rain cloud, \u{201C}summer\u{201D} or \u{201C}drive\u{201D} some sun, \u{201C}winter\u{201D} snow, \u{201C}love\u{201D} hearts, and \u{201C}night\u{201D}, \u{201C}chill\u{201D} or \u{201C}focus\u{201D} stars.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

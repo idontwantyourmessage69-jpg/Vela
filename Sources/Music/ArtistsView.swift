@@ -5,6 +5,7 @@ struct BrowseView: View {
     enum Mode: String, CaseIterable, Identifiable {
         case albums = "Albums"
         case artists = "Artists"
+        case sky = "Sky"
         var id: String { rawValue }
     }
 
@@ -22,6 +23,7 @@ struct BrowseView: View {
             switch mode {
             case .albums: AlbumsView()
             case .artists: ArtistsView()
+            case .sky: SongSkyView()
             }
         }
     }

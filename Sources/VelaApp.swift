@@ -14,6 +14,7 @@ struct VelaApp: App {
         _history = StateObject(wrappedValue: AppServices.history)
         _player = StateObject(wrappedValue: AppServices.player)
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
+        Task { @MainActor in LiveActivityBridge.startWatchingForClose() }
     }
 
     @Environment(\.scenePhase) private var scenePhase
@@ -26,6 +27,8 @@ struct VelaApp: App {
                 .environmentObject(history)
                 .onChange(of: scenePhase) { phase in
                     // Remember the queue and position whenever Vela leaves the screen.
+                    // Coming back cancels the tidy-up; leaving with nothing playing starts it.
+                    LiveActivityBridge.appLeftScreen(isPlaying: player.isPlaying || phase == .active)
                     if phase != .active {
                         player.saveSession()
                         library.flush()

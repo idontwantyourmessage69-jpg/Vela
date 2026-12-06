@@ -11,6 +11,8 @@ final class MusicUIState: ObservableObject {
     @Published var isSelecting = false
     @Published var songInfo: Track?
     @Published var tagTracks: TrackSelection?
+    /// Top edge of the mini player on screen (so full-screen views like Sky can keep clear of it).
+    @Published var miniBarTop: CGFloat?
     /// Opens Watch on YouTube search results for a query.
     var searchYouTube: ((String) -> Void)?
 }

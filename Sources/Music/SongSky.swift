@@ -462,10 +462,17 @@ struct SongSkyView: View {
                     }
                 }
                 .padding(12)
+                .padding(.bottom, bottomClearance(geo))
             }
             .onAppear { viewSize = geo.size }
             .onChange(of: geo.size) { viewSize = $0 }
         }
+    }
+
+    /// How far the mini player reaches up into the sky, so the card and buttons stay above it.
+    private func bottomClearance(_ geo: GeometryProxy) -> CGFloat {
+        guard player.current != nil, !ui.isSelecting, let top = ui.miniBarTop else { return 0 }
+        return max(0, geo.frame(in: .global).maxY - top)
     }
 
     private var controls: some View {

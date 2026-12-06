@@ -358,6 +358,13 @@ struct MiniPlayerBar: View {
             .onTapGesture { ui.showNowPlaying = true }
             .padding(.horizontal, 8)
             .padding(.bottom, 4)
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { ui.miniBarTop = geo.frame(in: .global).minY }
+                        .onChange(of: geo.frame(in: .global).minY) { ui.miniBarTop = $0 }
+                }
+            )
         }
     }
 

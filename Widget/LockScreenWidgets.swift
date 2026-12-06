@@ -137,7 +137,8 @@ struct OrbAccessory: View {
     private var orb: some View {
         OrbView(stats: stats, look: OrbLook(rawValue: entry.state?.look ?? "") ?? .spark,
                 playing: entry.playing, animated: false, stillTime: entry.pose,
-                weather: entry.playing ? (entry.state?.weather ?? .none) : .none)
+                weather: entry.playing ? (entry.state?.weather ?? .none) : .none,
+                songHue: entry.playing ? entry.state?.songHue : nil)
     }
 
     var body: some View {

@@ -114,7 +114,7 @@ private struct LauncherBackdrop: View {
                     let t = timeline.date.timeIntervalSinceReferenceDate
                     let breathe: Double = 0.5 + 0.5 * sin(t * 0.9)
                     let x: Double = 0.75 + 0.06 * sin(t * 0.31)
-                    RadialGradient(colors: [Color(hue: orbHue, saturation: 0.7, brightness: 1).opacity(0.28 + 0.14 * breathe), .clear],
+                    RadialGradient(colors: [Color(hue: OrbSongColour.hue(player: player) ?? orbHue, saturation: 0.7, brightness: 1).opacity(0.28 + 0.14 * breathe), .clear],
                                    center: UnitPoint(x: x, y: 0.16), startRadius: 10, endRadius: 520)
                 }
             case .visualizer:

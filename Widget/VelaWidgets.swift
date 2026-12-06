@@ -495,7 +495,7 @@ struct OrbWidgetView: View {
 
     private var stats: OrbStats { entry.state?.stats ?? OrbStats() }
     private var name: String { entry.state?.name ?? "Your orb" }
-    private var glow: Color { Color(hue: stats.hue, saturation: stats.asleep ? 0.25 : 0.65, brightness: 1) }
+    private var glow: Color { Color(hue: (entry.playing ? entry.state?.songHue : nil) ?? stats.hue, saturation: stats.asleep ? 0.25 : 0.65, brightness: 1) }
 
     var body: some View {
         Group {
@@ -546,7 +546,8 @@ struct OrbWidgetView: View {
     private var orb: some View {
         OrbView(stats: stats, look: OrbLook(rawValue: entry.state?.look ?? "") ?? .spark,
                 playing: entry.playing, animated: false, stillTime: entry.pose,
-                weather: entry.playing ? (entry.state?.weather ?? .none) : .none)
+                weather: entry.playing ? (entry.state?.weather ?? .none) : .none,
+                songHue: entry.playing ? entry.state?.songHue : nil)
     }
 
     private var status: String {

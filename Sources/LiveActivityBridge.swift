@@ -74,7 +74,7 @@ private enum LiveActivityRunner {
             elapsed: now.elapsed,
             songHue: now.songHue ?? 0.75,
             showOrb: defaults.object(forKey: "orbEnabled") as? Bool ?? true,
-            orbHue: weather.hue ?? orbStats.hue,
+            orbHue: OrbSongColour.hue(player: AppServices.player) ?? orbStats.hue,
             orbStreak: orbStats.streak,
             orbLook: defaults.string(forKey: "orbLook") ?? OrbLook.spark.rawValue,
             weather: weather.rawValue)

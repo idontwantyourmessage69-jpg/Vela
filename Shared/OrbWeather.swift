@@ -304,3 +304,124 @@ extension OrbPainter {
         hat.fill(Path(ellipseIn: pom), with: .color(.white))
     }
 }
+
+// MARK: - Mood faces and moves (tag moods no longer change the orb's colour)
+
+extension OrbPainter {
+    /// Rain sways side to side; snow shivers.
+    func moodOffset(side: Double) -> CGPoint {
+        guard playing else { return .zero }
+        switch weather {
+        case .rain: return CGPoint(x: sin(time * 1.3) * side * 0.03, y: 0)
+        case .snow: return CGPoint(x: sin(time * 47) * side * 0.005, y: 0)
+        default: return .zero
+        }
+    }
+
+    /// How big the hops are: fire jumps higher, rain is mellow.
+    var moodHop: Double {
+        guard playing else { return 1 }
+        switch weather {
+        case .fire: return 1.6
+        case .rain: return 0.6
+        case .hearts: return 1.2
+        default: return 1
+        }
+    }
+
+    /// How fast it bobs between beats.
+    var moodSpeed: Double {
+        guard playing else { return 1 }
+        switch weather {
+        case .fire: return 1.5
+        case .rain, .snow: return 0.7
+        default: return 1
+        }
+    }
+
+    func drawMoodEyes(_ context: inout GraphicsContext, center: CGPoint, radius: Double, eyeY: CGFloat, eyeGap: CGFloat, eyeColor: Color) {
+        let r = CGFloat(radius)
+        let line = StrokeStyle(lineWidth: max(1.2, r * 0.05), lineCap: .round)
+        switch weather {
+        case .none:
+            return
+        case .fire:
+            // Fired up: wide eyes under determined brows.
+            let w = r * 0.14
+            let h = r * 0.24
+            for side in [-1.0, 1.0] {
+                let s = CGFloat(side)
+                let x = center.x + eyeGap * s
+                context.fill(Path(roundedRect: CGRect(x: x - w / 2, y: eyeY - h / 2, width: w, height: h), cornerRadius: w / 2),
+                             with: .color(eyeColor))
+                var brow = Path()
+                brow.move(to: CGPoint(x: x + r * 0.13 * s, y: eyeY - r * 0.27))
+                brow.addLine(to: CGPoint(x: x - r * 0.1 * s, y: eyeY - r * 0.17))
+                context.stroke(brow, with: .color(eyeColor), style: line)
+            }
+        case .rain:
+            // Cosy: eyes half closed.
+            let w = r * 0.16
+            let h = r * 0.1
+            for side in [-1.0, 1.0] {
+                let x = center.x + eyeGap * CGFloat(side)
+                let rect = CGRect(x: x - w / 2, y: eyeY, width: w, height: h)
+                context.fill(Path(roundedRect: rect, cornerRadius: h / 2), with: .color(eyeColor))
+                var lid = Path()
+                lid.move(to: CGPoint(x: x - w * 0.7, y: eyeY))
+                lid.addLine(to: CGPoint(x: x + w * 0.7, y: eyeY))
+                context.stroke(lid, with: .color(eyeColor), style: line)
+            }
+        case .snow:
+            // Chilly: normal eyes, rosy cheeks.
+            let w = r * 0.13
+            let h = r * 0.2
+            for side in [-1.0, 1.0] {
+                let s = CGFloat(side)
+                let x = center.x + eyeGap * s
+                context.fill(Path(roundedRect: CGRect(x: x - w / 2, y: eyeY - h / 2, width: w, height: h), cornerRadius: w / 2),
+                             with: .color(eyeColor))
+                let cheekR = r * 0.09
+                let cheek = CGRect(x: x + r * 0.1 * s - cheekR, y: eyeY + r * 0.16, width: cheekR * 2, height: cheekR * 1.2)
+                context.fill(Path(ellipseIn: cheek), with: .color(Color(hue: 0.97, saturation: 0.55, brightness: 1, opacity: 0.6)))
+            }
+        case .sun:
+            // Too cool: sunglasses.
+            let w = r * 0.3
+            let h = r * 0.2
+            for side in [-1.0, 1.0] {
+                let x = center.x + eyeGap * CGFloat(side)
+                let lens = CGRect(x: x - w / 2, y: eyeY - h / 2, width: w, height: h)
+                context.fill(Path(roundedRect: lens, cornerRadius: h * 0.45), with: .color(Color.black.opacity(0.88)))
+                var glint = Path()
+                glint.move(to: CGPoint(x: lens.minX + w * 0.2, y: lens.minY + h * 0.3))
+                glint.addLine(to: CGPoint(x: lens.minX + w * 0.4, y: lens.minY + h * 0.3))
+                context.stroke(glint, with: .color(.white.opacity(0.7)), style: StrokeStyle(lineWidth: max(1, r * 0.025), lineCap: .round))
+            }
+            var bridge = Path()
+            bridge.move(to: CGPoint(x: center.x - eyeGap + w / 2, y: eyeY - h * 0.15))
+            bridge.addLine(to: CGPoint(x: center.x + eyeGap - w / 2, y: eyeY - h * 0.15))
+            context.stroke(bridge, with: .color(Color.black.opacity(0.88)), style: StrokeStyle(lineWidth: max(1.2, r * 0.04)))
+        case .hearts:
+            // Smitten: heart eyes that beat.
+            let beat: CGFloat = 1 + 0.15 * CGFloat(max(0, sin(time * 6)))
+            for side in [-1.0, 1.0] {
+                let x = center.x + eyeGap * CGFloat(side)
+                let heart = Text("\u{2665}")
+                    .font(.system(size: r * 0.34 * beat, weight: .bold))
+                    .foregroundColor(Color(hue: 0.97, saturation: 0.8, brightness: 0.95))
+                context.draw(heart, at: CGPoint(x: x, y: eyeY))
+            }
+        case .stars:
+            // Starry-eyed: twinkling star eyes.
+            for side in [-1.0, 1.0] {
+                let x = center.x + eyeGap * CGFloat(side)
+                let twinkle: CGFloat = 0.85 + 0.25 * CGFloat(sin(time * 4 + side))
+                let star = Text("\u{2726}")
+                    .font(.system(size: r * 0.32 * twinkle, weight: .bold))
+                    .foregroundColor(Color(hue: 0.14, saturation: 0.35, brightness: 1))
+                context.draw(star, at: CGPoint(x: x, y: eyeY))
+            }
+        }
+    }
+}

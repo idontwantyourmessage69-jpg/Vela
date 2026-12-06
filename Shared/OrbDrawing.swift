@@ -105,6 +105,8 @@ struct OrbWidgetState: Codable {
     var updated: Date
     /// The mood from the playing song's tags.
     var weather: OrbWeather? = nil
+    /// The playing song's colour (the orb glows in it while music plays).
+    var songHue: Double? = nil
 }
 
 // MARK: - Drawing
@@ -126,6 +128,8 @@ struct OrbView: View {
     /// Being petted since (held down), and when the petting stopped (it fades back).
     var pettingSince: Date? = nil
     var pettingEnded: Date = .distantPast
+    /// The colour of the song playing (nil: the orb's own colour).
+    var songHue: Double? = nil
 
     var body: some View {
         let party = stats.birthdayAge() != nil
@@ -149,7 +153,7 @@ struct OrbView: View {
             pet = max(0, 1 - now.timeIntervalSince(pettingEnded) / 0.6)
         }
         let painter = OrbPainter(stats: stats, look: look, playing: playing, time: time, poke: poke, beat: beat,
-                                 weather: weather, party: party, pet: pet)
+                                 weather: weather, party: party, pet: pet, songHue: songHue)
         return Canvas { context, size in
             painter.draw(in: &context, size: size)
         }
@@ -168,6 +172,8 @@ struct OrbPainter {
     var party = false
     /// 0…1 while being petted: bigger glow, happy closed eyes, rosy cheeks.
     var pet: Double = 0
+    /// While a song plays, the orb glows in its colour.
+    var songHue: Double? = nil
 
     /// 1 right on a beat, falling to 0 just after (for the hop).
     private var beatKick: Double {
@@ -179,7 +185,7 @@ struct OrbPainter {
     private var awake: Bool { playing || !stats.asleep || pet > 0 }
 
     private func color(_ shift: Double = 0, saturation: Double = 0.75, brightness: Double = 1, opacity: Double = 1) -> Color {
-        var hue = (weather.hue ?? stats.hue) + shift
+        var hue = (songHue ?? stats.hue) + shift
         if look == .nova { hue += time * 0.05 }
         hue -= floor(hue)
         let sat = awake ? saturation : saturation * 0.35
@@ -188,7 +194,8 @@ struct OrbPainter {
 
     func draw(in context: inout GraphicsContext, size: CGSize) {
         let side = Double(min(size.width, size.height))
-        let center = CGPoint(x: size.width / 2, y: size.height / 2 + CGFloat(bob(side)))
+        let sway = moodOffset(side: side)
+        let center = CGPoint(x: size.width / 2 + sway.x, y: size.height / 2 + CGFloat(bob(side)) + sway.y)
         let stageScale = 0.5 + 0.07 * Double(stats.stage)
         let speed: Double = playing ? 4.2 : (awake ? 1.6 : 0.8)
         let breathe: Double = beat != nil ? 1 + 0.07 * beatKick : 1 + (awake ? 0.045 : 0.025) * sin(time * speed)
@@ -216,10 +223,10 @@ struct OrbPainter {
         if let beat {
             // A little hop on every beat.
             let phase = beat - floor(beat)
-            return -sin(phase * .pi) * side * 0.06
+            return -sin(phase * .pi) * side * 0.06 * moodHop
         }
-        let speed: Double = playing ? 4.2 : 1.1
-        let amount: Double = awake ? side * 0.025 : side * 0.008
+        let speed: Double = playing ? 4.2 * moodSpeed : 1.1
+        let amount: Double = awake ? side * 0.025 * moodHop : side * 0.008
         return sin(time * speed) * amount
     }
 
@@ -284,14 +291,19 @@ struct OrbPainter {
             context.stroke(smile, with: .color(eyeColor), style: StrokeStyle(lineWidth: CGFloat(max(1.2, radius * 0.05)), lineCap: .round))
         } else if awake {
             // Blink for a moment every few seconds.
-            let phase = time.truncatingRemainder(dividingBy: 4.3)
-            let open: Double = phase < 0.14 ? 0.15 : 1
-            let w = CGFloat(radius * 0.13)
-            let h = CGFloat(radius * 0.22 * open)
-            for side in [-1.0, 1.0] {
-                let x = center.x + eyeGap * CGFloat(side)
-                let rect = CGRect(x: x - w / 2, y: eyeY - h / 2, width: w, height: h)
-                context.fill(Path(roundedRect: rect, cornerRadius: w / 2), with: .color(eyeColor))
+            if playing && weather != .none {
+                // Each tag mood has its own face (the orb keeps its colour).
+                drawMoodEyes(&context, center: center, radius: radius, eyeY: eyeY, eyeGap: eyeGap, eyeColor: eyeColor)
+            } else {
+                let phase = time.truncatingRemainder(dividingBy: 4.3)
+                let open: Double = phase < 0.14 ? 0.15 : 1
+                let w = CGFloat(radius * 0.13)
+                let h = CGFloat(radius * 0.22 * open)
+                for side in [-1.0, 1.0] {
+                    let x = center.x + eyeGap * CGFloat(side)
+                    let rect = CGRect(x: x - w / 2, y: eyeY - h / 2, width: w, height: h)
+                    context.fill(Path(roundedRect: rect, cornerRadius: w / 2), with: .color(eyeColor))
+                }
             }
             if playing || stats.playedToday {
                 var smile = Path()

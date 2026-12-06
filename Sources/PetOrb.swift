@@ -172,7 +172,7 @@ struct LauncherOrb: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSheet = true }
         } label: {
             OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather,
-                    pettingSince: petter.since, pettingEnded: petter.ended)
+                    pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player))
                 .frame(width: 96, height: 96)
                 .overlay(alignment: .topTrailing) {
                     if hasNew {
@@ -264,7 +264,7 @@ struct OrbSheet: View {
             ScrollView {
                 VStack(spacing: 18) {
                     OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather,
-                            pettingSince: petter.since, pettingEnded: petter.ended)
+                            pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player))
                         .frame(width: 220, height: 220)
                         .contentShape(Circle())
                         .onTapGesture {
@@ -432,7 +432,7 @@ struct NowPlayingOrb: View {
         let weather: OrbWeather = player.isPlaying ? OrbWeather.from(tags: library.track(track.id)?.tagList ?? track.tagList) : .none
         OrbView(stats: stats, look: OrbLook(rawValue: lookRaw) ?? .spark, playing: player.isPlaying,
                 pokedAt: pokedAt, beats: beatClock(), weather: weather,
-                pettingSince: petter.since, pettingEnded: petter.ended)
+                pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player))
             .frame(width: 58, height: 58)
             .contentShape(Circle())
             .padding(.leading, 6)
@@ -445,6 +445,20 @@ struct NowPlayingOrb: View {
             .orbPettable(petter)
             .onAppear { stats = OrbStats.compute(history: history, library: library) }
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Song colour
+
+/// While a song plays, the orb glows in that song's colour; otherwise its own.
+enum OrbSongColour {
+    static let key = "orbFollowsSong"
+
+    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+
+    @MainActor static func hue(player: PlayerController) -> Double? {
+        guard enabled, player.isPlaying, let track = player.current else { return nil }
+        return VisualizerPalette(seed: ArtSeed.of(track.id)).hue
     }
 }
 
@@ -461,7 +475,8 @@ enum OrbWidgetBridge {
                                    look: defaults.string(forKey: "orbLook") ?? OrbLook.spark.rawValue,
                                    stats: OrbStats.compute(history: history, library: library),
                                    updated: Date(),
-                                   weather: OrbWeather.current(player: AppServices.player, library: library))
+                                   weather: OrbWeather.current(player: AppServices.player, library: library),
+                                   songHue: OrbSongColour.hue(player: AppServices.player))
         var compare = state
         compare.updated = .distantPast
         let key = try? JSONEncoder().encode(compare)

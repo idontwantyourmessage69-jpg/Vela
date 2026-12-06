@@ -137,6 +137,7 @@ final class WidgetBridge {
             .joined(separator: "|")
         guard key != lastKey else { return }
         lastKey = key
+        LiveActivityBridge.update(state)
 
         queue.async {
             if artChanged {

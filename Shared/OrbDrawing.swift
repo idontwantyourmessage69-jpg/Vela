@@ -123,6 +123,9 @@ struct OrbView: View {
     var stillTime = 12.3
     /// The mood from the playing song's tags (fire for "gym", rain for "rainy"…).
     var weather: OrbWeather = .none
+    /// Being petted since (held down), and when the petting stopped (it fades back).
+    var pettingSince: Date? = nil
+    var pettingEnded: Date = .distantPast
 
     var body: some View {
         let party = stats.birthdayAge() != nil
@@ -138,8 +141,15 @@ struct OrbView: View {
     private func canvas(time: Double, party: Bool) -> some View {
         let poke = max(0, 1 - Date().timeIntervalSince(pokedAt) / 0.6)
         let beat = beats?()
+        let now = Date()
+        let pet: Double
+        if let since = pettingSince {
+            pet = min(1, now.timeIntervalSince(since) / 0.4)
+        } else {
+            pet = max(0, 1 - now.timeIntervalSince(pettingEnded) / 0.6)
+        }
         let painter = OrbPainter(stats: stats, look: look, playing: playing, time: time, poke: poke, beat: beat,
-                                 weather: weather, party: party)
+                                 weather: weather, party: party, pet: pet)
         return Canvas { context, size in
             painter.draw(in: &context, size: size)
         }
@@ -156,6 +166,8 @@ struct OrbPainter {
     var beat: Double? = nil
     var weather: OrbWeather = .none
     var party = false
+    /// 0…1 while being petted: bigger glow, happy closed eyes, rosy cheeks.
+    var pet: Double = 0
 
     /// 1 right on a beat, falling to 0 just after (for the hop).
     private var beatKick: Double {
@@ -164,7 +176,7 @@ struct OrbPainter {
         return exp(-phase * 5)
     }
 
-    private var awake: Bool { playing || !stats.asleep }
+    private var awake: Bool { playing || !stats.asleep || pet > 0 }
 
     private func color(_ shift: Double = 0, saturation: Double = 0.75, brightness: Double = 1, opacity: Double = 1) -> Color {
         var hue = (weather.hue ?? stats.hue) + shift
@@ -180,7 +192,8 @@ struct OrbPainter {
         let stageScale = 0.5 + 0.07 * Double(stats.stage)
         let speed: Double = playing ? 4.2 : (awake ? 1.6 : 0.8)
         let breathe: Double = beat != nil ? 1 + 0.07 * beatKick : 1 + (awake ? 0.045 : 0.025) * sin(time * speed)
-        let radius = side * 0.3 * stageScale * breathe * (1 + 0.12 * sin(poke * .pi))
+        let squish: Double = 1 + 0.06 * pet + 0.015 * pet * sin(time * 40)
+        let radius = side * 0.3 * stageScale * breathe * (1 + 0.12 * sin(poke * .pi)) * squish
 
         drawGlow(&context, center: center, radius: radius)
         drawWeatherBehind(&context, center: center, radius: radius, side: side, size: size)
@@ -211,9 +224,10 @@ struct OrbPainter {
     }
 
     private func drawGlow(_ context: inout GraphicsContext, center: CGPoint, radius: Double) {
-        let glow = radius * (awake ? 2.1 : 1.5)
+        let glow = radius * ((awake ? 2.1 : 1.5) + 0.5 * pet)
         let rect = CGRect(x: center.x - glow, y: center.y - glow, width: glow * 2, height: glow * 2)
-        let gradient = Gradient(colors: [color(opacity: awake ? 0.55 : 0.18), color(opacity: 0)])
+        let glowOpacity: Double = (awake ? 0.55 : 0.18) + 0.3 * pet
+        let gradient = Gradient(colors: [color(opacity: glowOpacity), color(opacity: 0)])
         context.fill(Path(ellipseIn: rect),
                      with: .radialGradient(gradient, center: center, startRadius: radius * 0.4, endRadius: glow))
     }
@@ -249,7 +263,26 @@ struct OrbPainter {
         let eyeY = center.y - CGFloat(radius * 0.05)
         let eyeGap = CGFloat(radius * 0.3)
         let eyeColor = Color.black.opacity(0.7)
-        if awake {
+        if pet > 0.4 {
+            // Being petted: happy closed eyes (^ ^) and rosy cheeks.
+            for side in [-1.0, 1.0] {
+                var lid = Path()
+                let x = center.x + eyeGap * CGFloat(side)
+                lid.addArc(center: CGPoint(x: x, y: eyeY + CGFloat(radius * 0.05)), radius: CGFloat(radius * 0.09),
+                           startAngle: .degrees(200), endAngle: .degrees(340), clockwise: false)
+                context.stroke(lid, with: .color(eyeColor), style: StrokeStyle(lineWidth: CGFloat(max(1.2, radius * 0.05)), lineCap: .round))
+                let cheekX = x + CGFloat(radius * 0.12 * side)
+                let cheekY = eyeY + CGFloat(radius * 0.2)
+                let cheekR = CGFloat(radius * 0.09)
+                let cheek = CGRect(x: cheekX - cheekR, y: cheekY - cheekR * 0.6, width: cheekR * 2, height: cheekR * 1.2)
+                context.fill(Path(ellipseIn: cheek), with: .color(Color(hue: 0.97, saturation: 0.6, brightness: 1, opacity: 0.55 * pet)))
+            }
+            var smile = Path()
+            let y = eyeY + CGFloat(radius * 0.26)
+            smile.addArc(center: CGPoint(x: center.x, y: y - CGFloat(radius * 0.1)), radius: CGFloat(radius * 0.14),
+                         startAngle: .degrees(30), endAngle: .degrees(150), clockwise: false)
+            context.stroke(smile, with: .color(eyeColor), style: StrokeStyle(lineWidth: CGFloat(max(1.2, radius * 0.05)), lineCap: .round))
+        } else if awake {
             // Blink for a moment every few seconds.
             let phase = time.truncatingRemainder(dividingBy: 4.3)
             let open: Double = phase < 0.14 ? 0.15 : 1

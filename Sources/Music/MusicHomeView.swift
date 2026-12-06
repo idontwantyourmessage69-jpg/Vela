@@ -151,6 +151,7 @@ struct ListenSettingsSheet: View {
     @AppStorage("widgetArt") private var widgetArt: WidgetPicture = .icon
     @AppStorage("orbEnabled") private var orbEnabled = true
     @AppStorage("orbNowPlaying") private var orbNowPlaying = true
+    @AppStorage("liveActivity") private var liveActivity = true
     private static let lookFooter = """
     Pulse on the Beat locks the visualizer to the song's beat once its tempo is known. \
     The pet orb lives on your listening: it grows with your streak and sleeps when you're away. \
@@ -176,6 +177,14 @@ struct ListenSettingsSheet: View {
                         Toggle("Pet Orb in Now Playing", isOn: $orbNowPlaying)
                         NavigationLink("Pet Orb Tag Moods") { OrbTagMoodsView() }
                     }
+                    Toggle("Live Activity on Lock Screen", isOn: $liveActivity)
+                        .onChange(of: liveActivity) { on in
+                            if on {
+                                WidgetBridge.shared.update(player: AppServices.player, library: AppServices.library)
+                            } else {
+                                LiveActivityBridge.endAll()
+                            }
+                        }
                     Picker("Battery Saver", selection: $visualizerSaver) {
                         ForEach(VisualizerSaver.allCases) { Text($0.label).tag($0) }
                     }
@@ -507,6 +516,7 @@ struct SongsView: View {
     @State private var importing = false
     @State private var expandedAlbums = Set<String>()
     @State private var tempoRange: TempoRange = .any
+    @State private var tagFilter: String?
 
     enum SongSort: String, CaseIterable, Identifiable {
         case title = "Title"
@@ -539,7 +549,12 @@ struct SongsView: View {
     }
 
     /// Tempo / key sorting and tempo filtering list songs one by one (albums would mix tempos).
-    private var flat: Bool { sort == .tempo || sort == .key || tempoRange != .any }
+    private var flat: Bool { sort == .tempo || sort == .key || tempoRange != .any || tagFilter != nil }
+
+    private func matchesTag(_ track: Track) -> Bool {
+        guard let tagFilter else { return true }
+        return track.tagList.contains(tagFilter)
+    }
 
     var body: some View {
         Group {
@@ -549,6 +564,10 @@ struct SongsView: View {
                 let layout = makeLayout()
                 TrackListScreen(tracks: layout.visible, footer: "\(library.tracks.count) songs",
                                 groups: layout.groups, expandedAlbums: $expandedAlbums) {
+                    let tags = library.allTags
+                    if !tags.isEmpty {
+                        TagFilterBar(tags: tags, selected: $tagFilter)
+                    }
                     if search.isEmpty {
                         PlayShuffleHeader(tracks: allSorted)
                     } else {
@@ -593,7 +612,7 @@ struct SongsView: View {
         if flat {
             let query = search
             items = library.tracks
-                .filter { tempoRange.contains($0) }
+                .filter { tempoRange.contains($0) && matchesTag($0) }
                 .filter {
                     query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
                         || $0.artist.localizedCaseInsensitiveContains(query)
@@ -665,7 +684,7 @@ struct SongsView: View {
 
     /// Every song in the current sort order (for the Play / Shuffle buttons at the top).
     private var allSorted: [Track] {
-        let tracks = library.tracks.filter { tempoRange.contains($0) }
+        let tracks = library.tracks.filter { tempoRange.contains($0) && matchesTag($0) }
         switch sort {
         case .tempo, .key:
             return tracks.sorted { Self.tempoOrder($0, $1, byKey: sort == .key) }

@@ -63,6 +63,80 @@ extension OrbStats {
     }
 }
 
+// MARK: - Petting
+
+/// Hold the orb to pet it: it purrs (soft haptic ticks) and glows while you hold.
+final class OrbPetter: ObservableObject {
+    @Published private(set) var since: Date?
+    @Published private(set) var ended: Date = .distantPast
+    /// A pet just happened, so the tap that ends it shouldn't also count as a tap.
+    private var swallowTap = false
+    private var purr: Timer?
+
+    func start() {
+        guard since == nil else { return }
+        since = Date()
+        swallowTap = true
+        let soft = UIImpactFeedbackGenerator(style: .soft)
+        soft.prepare()
+        soft.impactOccurred(intensity: 0.8)
+        var beat = 0
+        purr = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { _ in
+            beat += 1
+            // A purr: a steady rumble that swells and settles.
+            let swell = 0.35 + 0.25 * sin(Double(beat) * 0.35)
+            soft.impactOccurred(intensity: CGFloat(swell))
+        }
+    }
+
+    func stop() {
+        purr?.invalidate()
+        purr = nil
+        if since != nil {
+            since = nil
+            ended = Date()
+            // If no tap arrives to end it, don't swallow the next real one.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.swallowTap = false }
+        }
+    }
+
+    /// True (once) when a tap should be ignored because it ended a pet.
+    func consumeTap() -> Bool {
+        if swallowTap {
+            swallowTap = false
+            return true
+        }
+        return false
+    }
+}
+
+extension View {
+    /// Long-press to pet the orb.
+    func orbPettable(_ petter: OrbPetter) -> some View {
+        modifier(OrbPetGesture(petter: petter))
+    }
+}
+
+private struct OrbPetGesture: ViewModifier {
+    @ObservedObject var petter: OrbPetter
+    @GestureState private var holding = false
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.35)
+                    .sequenced(before: DragGesture(minimumDistance: 0))
+                    .updating($holding) { value, state, _ in
+                        if case .second(true, _) = value { state = true }
+                    }
+            )
+            .onChange(of: holding) { held in
+                if held { petter.start() } else { petter.stop() }
+            }
+            .onDisappear { petter.stop() }
+    }
+}
+
 // MARK: - On the launcher
 
 extension OrbWeather {
@@ -84,6 +158,7 @@ struct LauncherOrb: View {
     @AppStorage("orbBirthdayCheered") private var cheeredYear = 0
     @State private var pokedAt = Date.distantPast
     @State private var showSheet = false
+    @StateObject private var petter = OrbPetter()
 
     var body: some View {
         let stats = OrbStats.compute(history: history, library: library)
@@ -91,11 +166,13 @@ struct LauncherOrb: View {
         let hasNew = Self.hasNewLook(stats: stats, seen: seenLooks)
         let weather = OrbWeather.current(player: player, library: library)
         Button {
+            if petter.consumeTap() { return }
             Haptics.tap()
             pokedAt = Date()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSheet = true }
         } label: {
-            OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather)
+            OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather,
+                    pettingSince: petter.since, pettingEnded: petter.ended)
                 .frame(width: 96, height: 96)
                 .overlay(alignment: .topTrailing) {
                     if hasNew {
@@ -109,6 +186,7 @@ struct LauncherOrb: View {
                 }
         }
         .buttonStyle(.plain)
+        .orbPettable(petter)
         .accessibilityLabel("\(name), your pet orb. \(Self.status(name: name, stats: stats, playing: player.isPlaying, weather: weather))")
         .onAppear {
             // A happy buzz the first time you see it on its birthday.
@@ -175,6 +253,7 @@ struct OrbSheet: View {
     @AppStorage("orbSeenLooks") private var seenLooks = "spark"
     @AppStorage("orbEnabled") private var enabled = true
     @State private var pokedAt = Date.distantPast
+    @StateObject private var petter = OrbPetter()
 
     private let columns = [GridItem(.adaptive(minimum: 96), spacing: 12)]
 
@@ -184,12 +263,19 @@ struct OrbSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather)
+                    OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather,
+                            pettingSince: petter.since, pettingEnded: petter.ended)
                         .frame(width: 220, height: 220)
+                        .contentShape(Circle())
                         .onTapGesture {
+                            if petter.consumeTap() { return }
                             Haptics.tap()
                             pokedAt = Date()
                         }
+                        .orbPettable(petter)
+                    Text("Tap to poke \u{00B7} hold to pet")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     TextField("Name", text: $name)
                         .font(.title.weight(.heavy))
                         .multilineTextAlignment(.center)
@@ -329,6 +415,7 @@ struct NowPlayingOrb: View {
     @AppStorage("orbLook") private var lookRaw = OrbLook.spark.rawValue
     @State private var stats = OrbStats()
     @State private var pokedAt = Date.distantPast
+    @StateObject private var petter = OrbPetter()
     let track: Track
 
     /// Beats played so far, when the song has a steady, known beat.
@@ -344,14 +431,18 @@ struct NowPlayingOrb: View {
     var body: some View {
         let weather: OrbWeather = player.isPlaying ? OrbWeather.from(tags: library.track(track.id)?.tagList ?? track.tagList) : .none
         OrbView(stats: stats, look: OrbLook(rawValue: lookRaw) ?? .spark, playing: player.isPlaying,
-                pokedAt: pokedAt, beats: beatClock(), weather: weather)
+                pokedAt: pokedAt, beats: beatClock(), weather: weather,
+                pettingSince: petter.since, pettingEnded: petter.ended)
             .frame(width: 58, height: 58)
+            .contentShape(Circle())
             .padding(.leading, 6)
             .padding(.bottom, 2)
             .onTapGesture {
+                if petter.consumeTap() { return }
                 Haptics.tap()
                 pokedAt = Date()
             }
+            .orbPettable(petter)
             .onAppear { stats = OrbStats.compute(history: history, library: library) }
             .accessibilityHidden(true)
     }

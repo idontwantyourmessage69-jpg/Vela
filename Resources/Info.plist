@@ -64,6 +64,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Vela uses Face ID to unlock the sections you've chosen to lock.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

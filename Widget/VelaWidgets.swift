@@ -8,6 +8,7 @@ struct VelaWidgets: WidgetBundle {
         NowPlayingWidget()
         QuickPlayWidget()
         OrbWidget()
+        NowPlayingLiveActivity()
     }
 }
 
@@ -247,11 +248,11 @@ struct ControlButton<I: AppIntent>: View {
 struct NowPlayingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetShared.nowPlayingKind, provider: VelaProvider()) { entry in
-            NowPlayingView(entry: entry)
+            NowPlayingEntryView(entry: entry)
         }
         .configurationDisplayName("Now Playing")
         .description("The song playing in Vela, with play, pause and skip.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -480,11 +481,11 @@ struct OrbProvider: TimelineProvider {
 struct OrbWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetShared.orbKind, provider: OrbProvider()) { entry in
-            OrbWidgetView(entry: entry)
+            OrbEntryView(entry: entry)
         }
         .configurationDisplayName("Pet Orb")
         .description("Your orb: glowing, dancing or asleep, depending on your listening.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 

@@ -51,6 +51,7 @@ extension MusicLibrary {
 
 struct ArtistsView: View {
     @EnvironmentObject private var library: MusicLibrary
+    @EnvironmentObject private var ui: MusicUIState
 
     var body: some View {
         let artists = library.artists
@@ -75,6 +76,11 @@ struct ArtistsView: View {
                         }
                     }
                 }
+                .contextMenu {
+                    Button { ui.tagTracks = TrackSelection(tracks: artist.tracks) } label: {
+                        Label("Tag All Songs…", systemImage: "tag")
+                    }
+                }
             }
         }
         .listStyle(.plain)
@@ -86,6 +92,7 @@ struct ArtistsView: View {
 struct ArtistDetailView: View {
     @EnvironmentObject private var library: MusicLibrary
     @EnvironmentObject private var history: ListeningHistory
+    @EnvironmentObject private var ui: MusicUIState
     let artist: String
 
     var body: some View {
@@ -157,6 +164,13 @@ struct ArtistDetailView: View {
             }
             .navigationTitle(artist)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { ui.tagTracks = TrackSelection(tracks: tracks) } label: {
+                        Label("Tag All Songs", systemImage: "tag")
+                    }
+                }
+            }
         }
     }
 }

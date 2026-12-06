@@ -39,6 +39,16 @@ struct SongInfoSheet: View {
                     row("Liked", song.likedAt.map { Self.dateFormatter.string(from: $0) } ?? "No")
                 }
 
+                SongStorySection(events: events)
+
+                if !song.tagList.isEmpty {
+                    Section("Tags") {
+                        HStack(spacing: 6) {
+                            ForEach(song.tagList, id: \.self) { TagChip(tag: $0) }
+                        }
+                    }
+                }
+
                 Section("Details") {
                     row("Album", song.album)
                     if let number = song.trackNumber { row("Track", "\(number)") }
@@ -142,6 +152,9 @@ struct AlbumMenu: View {
         }
         Button { library.toggleLike(album.tracks.map(\.id)) } label: {
             Label(allLiked ? "Unlike All" : "Like All", systemImage: allLiked ? "heart.slash" : "heart")
+        }
+        Button { ui.tagTracks = TrackSelection(tracks: album.tracks) } label: {
+            Label("Tag Album…", systemImage: "tag")
         }
         Button { ui.editTracks = TrackSelection(tracks: album.tracks) } label: {
             Label("Edit Album Info…", systemImage: "pencil")

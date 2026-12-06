@@ -154,6 +154,7 @@ struct ListenSettingsSheet: View {
     @AppStorage("orbEnabled") private var orbEnabled = true
     @AppStorage("orbNowPlaying") private var orbNowPlaying = true
     @AppStorage("liveActivity") private var liveActivity = true
+    @AppStorage("albumColumns") private var albumColumns = 2
     private static let lookFooter = """
     Pulse on the Beat locks the visualizer to the song's beat once its tempo is known. \
     The pet orb lives on your listening: it grows with your streak and sleeps when you're away. \
@@ -195,6 +196,9 @@ struct ListenSettingsSheet: View {
                     }
                     .onChange(of: widgetArt) { _ in
                         WidgetBridge.shared.update(player: AppServices.player, library: library)
+                    }
+                    Picker("Albums per Row", selection: $albumColumns) {
+                        ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
                     }
                 } header: {
                     Text("Look")
@@ -879,10 +883,14 @@ struct EmptyLibraryView: View {
 
 struct AlbumsView: View {
     @EnvironmentObject private var library: MusicLibrary
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
+    @AppStorage("albumColumns") private var albumColumns = 2
 
     var body: some View {
         let albums = library.albums
+        let count = min(4, max(1, albumColumns))
+        let gap: CGFloat = count >= 3 ? 10 : 16
+        let columns = Array(repeating: GridItem(.flexible(), spacing: gap), count: count)
+        let small = count >= 3
         ScrollView {
             if albums.isEmpty {
                 Text("Albums appear here once your songs have album names. Long-press a song and choose Edit Info to set one.")
@@ -891,7 +899,7 @@ struct AlbumsView: View {
                     .padding(.top, 120)
                     .padding(.horizontal, 32)
             }
-            LazyVGrid(columns: columns, spacing: 20) {
+            LazyVGrid(columns: columns, spacing: small ? 14 : 20) {
                 ForEach(albums) { album in
                     NavigationLink {
                         AlbumDetailView(albumID: album.id)
@@ -899,10 +907,10 @@ struct AlbumsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             ArtworkView(track: album.cover, seed: ArtSeed.of(album.id), corner: 10, albumID: album.id)
                             Text(album.name)
-                                .font(.subheadline.weight(.semibold))
+                                .font(small ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                                 .lineLimit(1)
                             Text(album.artist)
-                                .font(.caption)
+                                .font(small ? .caption2 : .caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -911,7 +919,7 @@ struct AlbumsView: View {
                     .contextMenu { AlbumMenu(album: album) }
                 }
             }
-            .padding(16)
+            .padding(small ? 12 : 16)
             .padding(.bottom, 80)   // clear of the mini player at the bottom
         }
     }

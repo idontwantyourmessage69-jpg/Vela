@@ -27,6 +27,10 @@ struct Track: Identifiable, Codable, Hashable {
     var analysisFailed: Bool?
     /// Your own labels ("gym", "rainy"…), lower-case. Optional so older library files still load.
     var tags: [String]?
+    /// Main colour of the cover art (0–1), worked out once; -1 when the cover has no clear colour.
+    var artHue: Double?
+    /// A colour you picked for this song (0–1); wins over the cover's.
+    var customHue: Double?
 
     var isLiked: Bool { likedAt != nil }
     var isStream: Bool { remoteVideoID != nil }

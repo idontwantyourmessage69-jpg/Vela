@@ -247,6 +247,7 @@ struct NowPlayingView: View {
                 Button { tagTarget = TrackSelection(tracks: [track]) } label: {
                     Label("Tags…", systemImage: "tag")
                 }
+                SongColourMenu(tracks: [track])
                 Button { editTarget = TrackSelection(tracks: [track]) } label: {
                     Label("Edit Info…", systemImage: "pencil")
                 }

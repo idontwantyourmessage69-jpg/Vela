@@ -12,6 +12,7 @@ final class MusicLibrary: ObservableObject {
         didSet {
             byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             albumsCache = nil
+            SongHues.rebuild(from: tracks)
         }
     }
     @Published private(set) var playlists: [Playlist] = []
@@ -25,6 +26,7 @@ final class MusicLibrary: ObservableObject {
     private let indexFile: URL
     private let artworkCache = NSCache<NSString, UIImage>()
     private var rescanRequested = false
+    private var fillingColours = false
     private var byID: [UUID: Track] = [:]
     /// Albums are grouped once per change to the library, not on every screen redraw.
     private var albumsCache: [Album]?
@@ -134,6 +136,46 @@ final class MusicLibrary: ObservableObject {
         save()
     }
 
+    /// Picks a colour for these songs (nil goes back to automatic).
+    @MainActor func setCustomHue(_ hue: Double?, on ids: Set<UUID>) {
+        var copy = tracks
+        for i in copy.indices where ids.contains(copy[i].id) { copy[i].customHue = hue }
+        tracks = copy
+        save()
+        if let current = AppServices.player.current, ids.contains(current.id) {
+            MoodTheme.hue = VisualizerPalette(seed: ArtSeed.of(current.id)).hue
+        }
+    }
+
+    /// Works out the cover colour of songs that don't have one yet (once per cover).
+    @MainActor
+    func fillArtColours() async {
+        guard !fillingColours else { return }
+        let todo = tracks.filter { $0.hasArtwork && $0.artHue == nil }.map(\.id)
+        guard !todo.isEmpty else { return }
+        fillingColours = true
+        let folder = artworkFolder
+        let found: [UUID: Double] = await Task.detached(priority: .utility) {
+            var result: [UUID: Double] = [:]
+            for id in todo {
+                let url = folder.appendingPathComponent("\(id.uuidString).jpg")
+                guard let image = UIImage(contentsOfFile: url.path) else { continue }
+                result[id] = ArtColour.hue(of: image)
+            }
+            return result
+        }.value
+        var copy = tracks
+        for i in copy.indices {
+            if let hue = found[copy[i].id] { copy[i].artHue = hue }
+        }
+        tracks = copy
+        fillingColours = false
+        save()
+        if let current = AppServices.player.current, found[current.id] != nil {
+            MoodTheme.hue = VisualizerPalette(seed: ArtSeed.of(current.id)).hue
+        }
+    }
+
     /// Renames a tag on every song (nil deletes it).
     func renameTag(_ tag: String, to newName: String?) {
         for i in tracks.indices where tracks[i].tags?.contains(tag) == true {
@@ -160,6 +202,7 @@ final class MusicLibrary: ObservableObject {
             await scanOnce()
         } while rescanRequested
         isScanning = false
+        await fillArtColours()
     }
 
     @MainActor
@@ -222,6 +265,7 @@ final class MusicLibrary: ObservableObject {
                    (try? jpeg.write(to: artworkURL(id), options: .atomic)) != nil,
                    let j = tracks.firstIndex(where: { $0.id == id }) {
                     tracks[j].hasArtwork = true
+                    tracks[j].artHue = nil
                     artworkCache.removeObject(forKey: id.uuidString as NSString)
                 }
                 updated += 1
@@ -294,7 +338,9 @@ final class MusicLibrary: ObservableObject {
               let i = tracks.firstIndex(where: { $0.id == id }) else { return }
         artworkCache.removeObject(forKey: id.uuidString as NSString)
         tracks[i].hasArtwork = true
+        tracks[i].artHue = nil
         save()
+        await fillArtColours()
     }
 
     /// One song's best match, without changing anything (for Edit Info's "Look Up" button).

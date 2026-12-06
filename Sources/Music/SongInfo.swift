@@ -156,6 +156,7 @@ struct AlbumMenu: View {
         Button { ui.tagTracks = TrackSelection(tracks: album.tracks) } label: {
             Label("Tag Album…", systemImage: "tag")
         }
+        SongColourMenu(tracks: album.tracks)
         Button { ui.editTracks = TrackSelection(tracks: album.tracks) } label: {
             Label("Edit Album Info…", systemImage: "pencil")
         }

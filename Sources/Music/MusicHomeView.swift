@@ -1040,8 +1040,13 @@ struct PlaylistsView: View {
 
             // Tags: your own labels, each one a mix.
             let tags = library.allTags
-            if !tags.isEmpty {
-                Section {
+            Section {
+                NavigationLink {
+                    TagSuggestionsView()
+                } label: {
+                    Label("Tag Suggestions", systemImage: "wand.and.stars")
+                }
+                if !tags.isEmpty {
                     ForEach(tags, id: \.self) { tag in
                         NavigationLink {
                             TagMixView(tag: tag)
@@ -1049,9 +1054,9 @@ struct PlaylistsView: View {
                             TagRow(tag: tag, count: library.tracks(tagged: tag).count)
                         }
                     }
-                } header: {
-                    Text("Tags")
                 }
+            } header: {
+                Text("Tags")
             }
         }
         .listStyle(.plain)

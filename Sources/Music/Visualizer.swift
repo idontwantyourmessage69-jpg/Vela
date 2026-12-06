@@ -26,7 +26,7 @@ struct VisualizerPalette {
     private static let hues: [Double] = [0.99, 0.76, 0.55, 0.07, 0.90, 0.47, 0.67, 0.13]
 
     init(seed: UInt64, life: Double = 1) {
-        hue = Self.hues[Int(seed % UInt64(Self.hues.count))]
+        hue = SongHues.lookup(seed) ?? Self.hues[Int(seed % UInt64(Self.hues.count))]
         self.life = life
     }
 

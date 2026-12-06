@@ -385,6 +385,7 @@ struct StatsView: View {
                     whenYouListen(report)
                     highlights(report)
                 }
+                DuelsCard()
                 MoodRingCard(events: StatsReport.filter(history.events, library: library, source: source))
                 MoodMapCard(events: StatsReport.filter(history.events, library: library, source: source))
                 AchievementsCard()

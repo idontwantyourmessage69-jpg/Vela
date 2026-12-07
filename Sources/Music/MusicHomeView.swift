@@ -158,6 +158,7 @@ struct ListenSettingsSheet: View {
     @AppStorage("liveActivity") private var liveActivity = true
     @AppStorage("albumColumns") private var albumColumns = 2
     @AppStorage("orbFollowsSong") private var orbFollowsSong = true
+    @AppStorage("cupReminder") private var cupReminder = true
     private static let lookFooter = """
     Pulse on the Beat locks the visualizer to the song's beat once its tempo is known. \
     The pet orb lives on your listening: it grows with your streak and sleeps when you're away. \
@@ -192,6 +193,8 @@ struct ListenSettingsSheet: View {
                                 LiveActivityBridge.endAll()
                             }
                         }
+                    Toggle("Wisp Cup Reminder on Fridays", isOn: $cupReminder)
+                        .onChange(of: cupReminder) { _ in CupReminder.refresh() }
                     Picker("Battery Saver", selection: $visualizerSaver) {
                         ForEach(VisualizerSaver.allCases) { Text($0.label).tag($0) }
                     }
@@ -889,6 +892,7 @@ struct AlbumsView: View {
     @EnvironmentObject private var library: MusicLibrary
     @AppStorage("albumColumns") private var albumColumns = 2
     @AppStorage("orbFollowsSong") private var orbFollowsSong = true
+    @AppStorage("cupReminder") private var cupReminder = true
 
     var body: some View {
         let albums = library.albums

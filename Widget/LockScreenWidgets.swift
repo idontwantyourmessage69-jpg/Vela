@@ -72,7 +72,7 @@ struct NowPlayingAccessory: View {
 
     private func range(_ state: WidgetNowPlaying) -> ClosedRange<Date> {
         let start = state.startDate
-        return start...start.addingTimeInterval(max(1, state.duration))
+        return start...state.endDate
     }
 
     private func circular(_ state: WidgetNowPlaying) -> some View {

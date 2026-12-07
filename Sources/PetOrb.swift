@@ -172,7 +172,7 @@ struct LauncherOrb: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSheet = true }
         } label: {
             OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather,
-                    pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player))
+                    pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player), tempo: player.isPlaying ? player.speed : 1)
                 .frame(width: 96, height: 96)
                 .overlay(alignment: .topTrailing) {
                     if hasNew {
@@ -264,7 +264,7 @@ struct OrbSheet: View {
             ScrollView {
                 VStack(spacing: 18) {
                     OrbView(stats: stats, look: look, playing: player.isPlaying, pokedAt: pokedAt, weather: weather,
-                            pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player))
+                            pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player), tempo: player.isPlaying ? player.speed : 1)
                         .frame(width: 220, height: 220)
                         .contentShape(Circle())
                         .onTapGesture {
@@ -432,7 +432,7 @@ struct NowPlayingOrb: View {
         let weather: OrbWeather = player.isPlaying ? OrbWeather.from(tags: library.track(track.id)?.tagList ?? track.tagList) : .none
         OrbView(stats: stats, look: OrbLook(rawValue: lookRaw) ?? .spark, playing: player.isPlaying,
                 pokedAt: pokedAt, beats: beatClock(), weather: weather,
-                pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player))
+                pettingSince: petter.since, pettingEnded: petter.ended, songHue: OrbSongColour.hue(player: player), tempo: player.isPlaying ? player.speed : 1)
             .frame(width: 58, height: 58)
             .contentShape(Circle())
             .padding(.leading, 6)

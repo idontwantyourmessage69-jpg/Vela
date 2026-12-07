@@ -126,7 +126,8 @@ final class WidgetBridge {
             tempo: tempo,
             energy: energy,
             artIsVisualizer: lastArtIsVisualizer,
-            artIsIcon: lastArtIsIcon)
+            artIsIcon: lastArtIsIcon,
+            rate: player.speed)
 
         // What the widget draws. The start time moves only on seeks; while paused the position matters.
         let start = Int(state.startDate.timeIntervalSince1970)

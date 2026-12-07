@@ -35,6 +35,7 @@ struct VelaApp: App {
                         library.flush()
                         RecapReminder.refresh(history: history, library: library)
                         AppExpiry.scheduleReminder()
+                        CupReminder.refresh()
                         WidgetBridge.shared.update(player: player, library: library)
                         OrbWidgetBridge.update(history: history, library: library)
                     }

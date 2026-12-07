@@ -130,12 +130,14 @@ struct OrbView: View {
     var pettingEnded: Date = .distantPast
     /// The colour of the song playing (nil: the orb's own colour).
     var songHue: Double? = nil
+    /// Animation speed: follows the playback speed (slow motion when slowed, zippy when sped up).
+    var tempo: Double = 1
 
     var body: some View {
         let party = stats.birthdayAge() != nil
         if animated {
             TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-                canvas(time: timeline.date.timeIntervalSinceReferenceDate, party: party)
+                canvas(time: timeline.date.timeIntervalSinceReferenceDate * tempo, party: party)
             }
         } else {
             canvas(time: stillTime, party: party)

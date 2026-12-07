@@ -16,6 +16,7 @@ struct NowPlayingView: View {
     @State private var showEqualizer = false
     @State private var showShuffleSettings = false
     @State private var tagTarget: TrackSelection?
+    @State private var showSpeed = false
     @AppStorage("beatHaptics") private var beatHaptics = false
     @AppStorage("orbEnabled") private var orbEnabled = true
     @AppStorage("orbNowPlaying") private var orbNowPlaying = true
@@ -240,6 +241,27 @@ struct NowPlayingView: View {
                 }
             }
             Spacer()
+            Button {
+                Haptics.tap()
+                showSpeed = true
+            } label: {
+                if abs(player.speed - 1) < 0.001 {
+                    Image(systemName: "speedometer")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(String(format: "%.2f\u{00D7}", player.speed))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .foregroundStyle(Color.black)
+                        .background(Capsule().fill(Color.listenAccent))
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 6)
+            .accessibilityLabel("Playback speed")
+            .sheet(isPresented: $showSpeed) { SpeedSheet() }
             Menu {
                 Button { addTarget = TrackSelection(tracks: [track]) } label: {
                     Label("Add to Playlist…", systemImage: "music.note.list")

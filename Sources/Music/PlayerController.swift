@@ -51,6 +51,11 @@ final class PlayerController: ObservableObject {
         return Array(queue[(i + 1)...])
     }
 
+    /// Playback speed, 0.75–1.25 (1 = normal). Kept between launches.
+    @Published private(set) var speed: Double = min(1.25, max(0.75, UserDefaults.standard.object(forKey: "playbackSpeed") as? Double ?? 1))
+    /// Keep the original pitch when the speed changes (off: slowed / nightcore sound).
+    @Published private(set) var keepPitch: Bool = UserDefaults.standard.bool(forKey: "speedKeepsPitch")
+
     private let library: MusicLibrary
     /// The player for the current song. Swapped for a fresh one at each crossfade.
     private var player = AVPlayer()
@@ -177,6 +182,7 @@ final class PlayerController: ObservableObject {
         observePlayer()
         configureRemoteCommands()
         applyEqualizer()
+        player.defaultRate = Float(speed)
         restoreSession()
         beatHaptics.setEnabled(UserDefaults.standard.bool(forKey: "beatHaptics"), player: self)
     }
@@ -262,6 +268,36 @@ final class PlayerController: ObservableObject {
     }
 
     // MARK: - Transport
+
+    // MARK: - Speed
+
+    func setSpeed(_ value: Double) {
+        let clamped = min(1.25, max(0.75, (value * 100).rounded() / 100))
+        guard clamped != speed else { return }
+        speed = clamped
+        UserDefaults.standard.set(clamped, forKey: "playbackSpeed")
+        applySpeed()
+    }
+
+    func setKeepPitch(_ on: Bool) {
+        keepPitch = on
+        UserDefaults.standard.set(on, forKey: "speedKeepsPitch")
+        applySpeed()
+    }
+
+    /// Slowed / nightcore: the pitch follows the speed, like a record. Otherwise it stays put.
+    private func preparePitch(_ item: AVPlayerItem) {
+        item.audioTimePitchAlgorithm = keepPitch ? .spectral : .varispeed
+    }
+
+    private func applySpeed() {
+        player.defaultRate = Float(speed)
+        if let item = player.currentItem { preparePitch(item) }
+        if let item = preloaded?.item { preparePitch(item) }
+        if isPlaying { player.rate = Float(speed) }
+        updateNowPlaying()
+        WidgetBridge.shared.update(player: self, library: library)
+    }
 
     func togglePlayPause() {
         isPlaying ? pause() : play()
@@ -495,6 +531,7 @@ final class PlayerController: ObservableObject {
 
     /// `cachedVideoID`: set when playing a cached stream file, so a broken file is thrown away.
     private func start(_ item: AVPlayerItem, autoplay: Bool, tap: Bool, cachedVideoID: String? = nil) {
+        preparePitch(item)
         // Report playback failures instead of sitting silently.
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             if item.status == .readyToPlay {
@@ -626,6 +663,7 @@ final class PlayerController: ObservableObject {
         } else if remaining <= 8, preloaded?.index != next {
             let item = AVPlayerItem(url: library.fileURL(for: nextTrack))
             item.preferredForwardBufferDuration = 2
+            preparePitch(item)
             preloaded = (next, nextTrack.id, item)
             attachSpectrumTap(to: item, track: nextTrack, makeCurrent: false)
         }
@@ -637,6 +675,7 @@ final class PlayerController: ObservableObject {
         let outgoing = player
         let incoming = AVPlayer()
         incoming.volume = 0
+        incoming.defaultRate = Float(speed)
 
         detachObservers(from: outgoing)
         player = incoming
@@ -801,7 +840,8 @@ final class PlayerController: ObservableObject {
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
         ]
         if let image = library.artwork(for: track) {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }

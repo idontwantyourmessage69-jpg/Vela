@@ -28,12 +28,15 @@ struct WidgetNowPlaying: Codable {
     var artIsVisualizer: Bool? = nil
     /// The picture is Vela's app icon (it fades to grey while paused).
     var artIsIcon: Bool? = nil
+    /// Playback speed (nil or 1 = normal).
+    var rate: Double? = nil
 
     var hasTrack: Bool { trackID != nil }
 
     /// When the song started, as if it had played without pausing (for the live progress bar).
-    var startDate: Date { updated.addingTimeInterval(-elapsed) }
-    var endDate: Date { startDate.addingTimeInterval(max(duration, 1)) }
+    var startDate: Date { updated.addingTimeInterval(-elapsed / speed) }
+    var endDate: Date { startDate.addingTimeInterval(max(duration, 1) / speed) }
+    var speed: Double { max(0.5, rate ?? 1) }
 
     static let sample = WidgetNowPlaying(trackID: UUID(), title: "Midnight Drive", artist: "Vela", isPlaying: true,
                                          duration: 210, elapsed: 64, updated: Date(), hue: 0.78,

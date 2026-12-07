@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 // Wisp Cup: a weekly knockout tournament of 16 songs (8 for small libraries).
 // Play it match by match; the winner is crowned champion and its cover wears a crown for a week.
@@ -137,6 +138,7 @@ final class CupStore: ObservableObject {
         }
         cup = state
         save()
+        CupReminder.refresh()
     }
 
     static func roundName(_ round: Int, of count: Int) -> String {
@@ -469,6 +471,53 @@ struct WispCupView: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(white: 0.09), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+}
+
+// MARK: - Friday reminder
+
+/// A gentle nudge on Friday at 6 pm, only while this week's cup is unfinished.
+enum CupReminder {
+    static let identifier = "vela.wispCupReminder"
+    static let key = "cupReminder"
+
+    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+
+    /// Called whenever Vela leaves the screen (and after each match), so the message stays current.
+    static func refresh() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        let store = CupStore.shared
+        guard enabled, let cup = store.cup, cup.finishedAt == nil, let next = store.nextMatch else { return }
+
+        let calendar = Calendar.current
+        var friday = DateComponents()
+        friday.weekday = 6
+        friday.hour = 18
+        guard let fire = calendar.nextDate(after: cup.weekStart, matching: friday, matchingPolicy: .nextTime),
+              fire > Date(), fire < cup.weekStart.addingTimeInterval(7 * 86400) else { return }
+
+        let left = store.matchesLeft()
+        let round = CupStore.roundName(next.round, of: cup.roundCount)
+        let waiting: String
+        switch round {
+        case "Final": waiting = "The Final is waiting!"
+        case "Semi-finals", "Quarter-finals": waiting = "\(round) are waiting!"
+        default: waiting = "The \(round) is waiting!"
+        }
+        let name = UserDefaults.standard.string(forKey: "orbName") ?? "Wisp"
+
+        Task {
+            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "\u{1F3C6} \(name) Cup"
+            content.body = "\(waiting) \(left) match\(left == 1 ? "" : "es") to go before the week\u{2019}s out."
+            content.sound = .default
+            let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+            try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
         }
     }
 }

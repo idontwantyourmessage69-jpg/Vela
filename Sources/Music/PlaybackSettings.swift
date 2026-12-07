@@ -118,3 +118,86 @@ struct PlaybackSettingsSection: View {
         }
     }
 }
+
+// MARK: - Speed
+
+/// Now Playing › speed: slowed, normal, sped up or nightcore.
+struct SpeedSheet: View {
+    @EnvironmentObject private var player: PlayerController
+
+    private struct Preset: Identifiable {
+        let name: String
+        let speed: Double
+        let keepPitch: Bool?
+        var id: String { name }
+    }
+
+    private static let presets = [
+        Preset(name: "Slowed", speed: 0.85, keepPitch: false),
+        Preset(name: "Normal", speed: 1, keepPitch: nil),
+        Preset(name: "Sped Up", speed: 1.15, keepPitch: false),
+        Preset(name: "Nightcore", speed: 1.25, keepPitch: false),
+    ]
+
+    static func modeName(speed: Double, keepPitch: Bool) -> String {
+        if speed < 0.98 { return keepPitch ? "Slower" : "Slowed" }
+        if speed > 1.02 {
+            if keepPitch { return "Faster" }
+            return speed >= 1.2 ? "Nightcore" : "Sped Up"
+        }
+        return "Normal"
+    }
+
+    var body: some View {
+        let accent = Color.listenAccent
+        VStack(spacing: 18) {
+            VStack(spacing: 2) {
+                Text(String(format: "%.2f\u{00D7}", player.speed))
+                    .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                Text(Self.modeName(speed: player.speed, keepPitch: player.keepPitch))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(accent)
+            }
+            .padding(.top, 8)
+
+            HStack(spacing: 10) {
+                Image(systemName: "tortoise.fill").foregroundStyle(.secondary)
+                Slider(value: Binding(get: { player.speed }, set: { player.setSpeed($0) }), in: 0.75...1.25, step: 0.05)
+                    .tint(accent)
+                Image(systemName: "hare.fill").foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(Self.presets) { preset in
+                    let on = abs(player.speed - preset.speed) < 0.001 && (preset.keepPitch == nil || preset.keepPitch == player.keepPitch)
+                    Button {
+                        Haptics.tap()
+                        if let keep = preset.keepPitch { player.setKeepPitch(keep) }
+                        player.setSpeed(preset.speed)
+                    } label: {
+                        Text(preset.name)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .foregroundStyle(on ? Color.black : Color.white)
+                            .background(Capsule().fill(on ? accent : Color.white.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Toggle("Keep Original Pitch", isOn: Binding(get: { player.keepPitch }, set: { player.setKeepPitch($0) }))
+
+            Text("With the pitch following the speed, slower sounds deeper and faster sounds higher, like a record. Keep Original Pitch only changes the tempo. The speed stays until you change it; Wisp moves to match.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .presentationDetents([.height(400)])
+        .presentationDragIndicator(.visible)
+    }
+}

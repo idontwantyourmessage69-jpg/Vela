@@ -56,6 +56,17 @@ struct ArtworkView: View {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
                     .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
             )
+            .overlay(alignment: .topTrailing) {
+                // This week's Wisp Cup champion wears a crown.
+                if albumID == nil, seed == nil, let id = track?.id, CupStore.shared.crownedID == id {
+                    let crown: CGFloat = min(34, max(11, (size ?? 120) * 0.3))
+                    Text("\u{1F451}")
+                        .font(.system(size: crown))
+                        .rotationEffect(.degrees(18))
+                        .offset(x: crown * 0.3, y: -crown * 0.4)
+                        .accessibilityLabel("Wisp Cup champion")
+                }
+            }
     }
 }
 

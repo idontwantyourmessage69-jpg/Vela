@@ -63,6 +63,8 @@ struct OrbStats: Equatable, Codable {
     var lastHeard: Date? = nil
     /// The first time you played anything in Vela (its birthday).
     var born: Date? = nil
+    /// Extra size from daily habits (0 to about 0.11), set by the app.
+    var habitGrowth: Double? = nil
 
     /// How many years old it turns today, if today is its birthday.
     func birthdayAge(on date: Date = Date()) -> Int? {
@@ -204,7 +206,7 @@ struct OrbPainter {
         let side = Double(min(size.width, size.height))
         let sway = moodOffset(side: side)
         let center = CGPoint(x: size.width / 2 + sway.x, y: size.height / 2 + CGFloat(bob(side)) + sway.y)
-        let stageScale = 0.5 + 0.07 * Double(stats.stage)
+        let stageScale = 0.5 + 0.07 * Double(stats.stage) + (stats.habitGrowth ?? 0)
         let speed: Double = playing ? 4.2 : (awake ? 1.6 : 0.8)
         let breathe: Double = beat != nil ? 1 + 0.07 * beatKick : 1 + (awake ? 0.045 : 0.025) * sin(time * speed)
         let squish: Double = 1 + 0.06 * pet + 0.015 * pet * sin(time * 40)

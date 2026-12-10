@@ -62,6 +62,7 @@ struct LauncherView: View {
                 if homeOn {
                     LauncherNowPlaying { onAction(.listen) }
                     LauncherTodayLine()
+                    LauncherHabitsRow()
                 }
 
                 ExpiryBanner()

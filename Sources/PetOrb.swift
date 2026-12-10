@@ -14,7 +14,7 @@ extension OrbStats {
     /// result is kept until the history or library changes, or ten minutes pass (for sleep / mood).
     static func compute(history: ListeningHistory, library: MusicLibrary) -> OrbStats {
         let events = history.events
-        let key = "\(events.count)|\(events.last?.id.uuidString ?? "")|\(library.tracks.count)|\(Int(Date().timeIntervalSince1970 / 600))"
+        let key = "\(events.count)|\(events.last?.id.uuidString ?? "")|\(library.tracks.count)|\(Int(Date().timeIntervalSince1970 / 600))|h\(HabitStore.shared.version)"
         if let cached, cached.key == key { return cached.stats }
         let stats = computeFresh(history: history, library: library)
         cached = (key, stats)
@@ -23,6 +23,8 @@ extension OrbStats {
 
     private static func computeFresh(history: ListeningHistory, library: MusicLibrary) -> OrbStats {
         var stats = OrbStats()
+        let habitGrowth = HabitStore.shared.wispGrowth
+        if habitGrowth > 0 { stats.habitGrowth = habitGrowth }
         let events = history.events
         let streaks = StatsReport.streaks(events)
         stats.streak = streaks.current
@@ -172,6 +174,8 @@ struct LauncherOrb: View {
     @State private var pokedAt = Date.distantPast
     @State private var showSheet = false
     @StateObject private var petter = OrbPetter()
+    /// Ticking off a habit makes Wisp grow (and bounce) right away.
+    @ObservedObject private var habits = HabitStore.shared
 
     var body: some View {
         let stats = OrbStats.compute(history: history, library: library)
@@ -210,6 +214,7 @@ struct LauncherOrb: View {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
         }
+        .onChange(of: habits.habits) { _ in pokedAt = Date() }
         .sheet(isPresented: $showSheet, onDismiss: {
             // A new name or look shows on the orb widget too.
             OrbWidgetBridge.update(history: history, library: library)

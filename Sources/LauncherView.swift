@@ -134,6 +134,10 @@ private struct LauncherBackdrop: View {
         .onChange(of: style) { newStyle in
             if newStyle == .orbGlow { orbHue = OrbStats.compute(history: history, library: library).hue }
         }
+        // History loads just after launch; pick up its colour when it arrives.
+        .onChange(of: history.events.count) { _ in
+            if style == .orbGlow { orbHue = OrbStats.compute(history: history, library: library).hue }
+        }
     }
 }
 

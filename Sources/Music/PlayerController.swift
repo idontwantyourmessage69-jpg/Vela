@@ -187,7 +187,8 @@ final class PlayerController: ObservableObject {
         configureRemoteCommands()
         applyEqualizer()
         player.defaultRate = Float(speed)
-        restoreSession()
+        // Just after the first frame, so opening Vela isn't held up preparing the last song.
+        DispatchQueue.main.async { [weak self] in self?.restoreSession() }
         beatHaptics.setEnabled(UserDefaults.standard.bool(forKey: "beatHaptics"), player: self)
     }
 

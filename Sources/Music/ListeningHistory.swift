@@ -33,10 +33,28 @@ final class ListeningHistory: ObservableObject {
             .appendingPathComponent("Vela", isDirectory: true)
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         file = support.appendingPathComponent("history.json")
-        if let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder().decode([PlayEvent].self, from: data) {
-            events = saved
+        // Read off the main thread so the launcher appears straight away; Stats and Wisp fill in a moment later.
+        let source = self.file
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let saved = (try? Data(contentsOf: source)).flatMap { try? JSONDecoder().decode([PlayEvent].self, from: $0) } ?? []
+            DispatchQueue.main.async { self?.finishLoading(saved) }
         }
+    }
+
+    /// False until the saved history is in; nothing is written before then, so it can't be overwritten.
+    private(set) var isLoaded = false
+    /// History was cleared or restored from a backup before loading finished: the old copy is dropped.
+    private var discardLoad = false
+
+    private func finishLoading(_ saved: [PlayEvent]) {
+        isLoaded = true
+        if discardLoad {
+            save()
+            return
+        }
+        let fresh = events
+        events = saved + fresh
+        if !fresh.isEmpty { save() }
     }
 
     func record(track: Track, start: Date, seconds: Double, skipped: Bool) {
@@ -65,12 +83,14 @@ final class ListeningHistory: ObservableObject {
     }
 
     func clearAll() {
+        if !isLoaded { discardLoad = true }
         events = []
         save()
     }
 
     /// Replaces the history with a backup's.
     func restore(_ restored: [PlayEvent]) {
+        if !isLoaded { discardLoad = true }
         events = restored.sorted { $0.start < $1.start }
         save()
     }
@@ -79,8 +99,9 @@ final class ListeningHistory: ObservableObject {
 
     /// Encodes and writes off the main thread (years of listening is a big file).
     private func save() {
+        guard isLoaded else { return }
         let snapshot = events
-        let file = self.file
+        let source = self.file
         Self.saveQueue.async {
             if let data = try? JSONEncoder().encode(snapshot) {
                 try? data.write(to: file, options: .atomic)

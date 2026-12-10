@@ -50,7 +50,7 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
                     "Vibrate With the Music", "Haptics", "Haptic Visualizer", "Beat Haptics"]
         case .wisp:
             return ["Pet Orb on the Launcher", "Pet Orb in Now Playing", "Pet Orb Glows in the Song's Colour",
-                    "Floating Pet Orb in Browse & Watch", "Pet Orb Tag Moods", "Wisp", "Habits", "Daily Habits"]
+                    "Floating Pet Orb in Browse & Watch", "Pet Orb Tag Moods", "Wisp", "Habits", "Daily Habits", "Breathe", "Breathing", "Calm"]
         case .notifications:
             return ["Live Activity on Lock Screen", "Wisp Cup Reminder on Fridays", "Monthly Recap Reminder",
                     "Refresh Reminder", "SideStore"]
@@ -257,6 +257,7 @@ private struct WispSettingsPage: View {
     @AppStorage("orbFollowsSong") private var orbFollowsSong = true
     @AppStorage(WispBubble.enabledKey) private var wispBubble = true
     @State private var showHabits = false
+    @State private var showBreathing = false
 
     var body: some View {
         Form {
@@ -269,11 +270,13 @@ private struct WispSettingsPage: View {
                     NavigationLink("Pet Orb Tag Moods") { OrbTagMoodsView() }
                 }
                 Button("Daily Habits\u{2026}") { showHabits = true }
+                Button("Breathe with Wisp\u{2026}") { showBreathing = true }
             } footer: {
                 Text("The pet orb lives on your listening: it grows with your streak and sleeps when you're away. Tap it on the launcher to rename it or change its look.")
             }
         }
         .sheet(isPresented: $showHabits) { HabitsView() }
+        .fullScreenCover(isPresented: $showBreathing) { BreathingView() }
         .navigationTitle("Wisp")
         .navigationBarTitleDisplayMode(.inline)
     }

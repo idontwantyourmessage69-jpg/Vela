@@ -80,6 +80,15 @@ final class HabitStore: ObservableObject {
         changed()
     }
 
+    /// Ticks a habit for today (leaves it ticked if it already was).
+    func markDone(_ id: UUID) {
+        guard let i = habits.firstIndex(where: { $0.id == id }) else { return }
+        let day = Self.key(Date())
+        guard !habits[i].done.contains(day) else { return }
+        habits[i].done.insert(day)
+        changed()
+    }
+
     private func changed() {
         version += 1
         if let data = try? JSONEncoder().encode(habits) { try? data.write(to: file, options: .atomic) }
@@ -126,6 +135,7 @@ final class HabitStore: ObservableObject {
 struct LauncherHabitsRow: View {
     @ObservedObject private var store = HabitStore.shared
     @State private var showHabits = false
+    @State private var showBreathing = false
     @State private var cheer: UUID?
 
     var body: some View {
@@ -159,6 +169,18 @@ struct LauncherHabitsRow: View {
                 }
                 Button {
                     Haptics.tap()
+                    showBreathing = true
+                } label: {
+                    Label("Breathe", systemImage: "wind")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .foregroundStyle(.white)
+                        .background(Capsule().fill(Color.listenAccent.opacity(0.35)))
+                }
+                .buttonStyle(.plain)
+                Button {
+                    Haptics.tap()
                     showHabits = true
                 } label: {
                     Label(store.habits.isEmpty ? "Add a daily habit" : "Habits", systemImage: store.habits.isEmpty ? "plus" : "checklist")
@@ -180,6 +202,7 @@ struct LauncherHabitsRow: View {
             }
         }
         .sheet(isPresented: $showHabits) { HabitsView() }
+        .fullScreenCover(isPresented: $showBreathing) { BreathingView() }
     }
 }
 
@@ -191,6 +214,7 @@ struct HabitsView: View {
     @AppStorage("orbName") private var wispName = "Wisp"
     @State private var adding = false
     @State private var editing: Habit?
+    @State private var breathing = false
 
     var body: some View {
         NavigationStack {
@@ -214,6 +238,11 @@ struct HabitsView: View {
                     } label: {
                         Label("Add Habit", systemImage: "plus.circle.fill")
                     }
+                    Button {
+                        breathing = true
+                    } label: {
+                        Label("Breathe with \(wispName)", systemImage: "wind")
+                    }
                 } footer: {
                     Text("Tap a day to tick it or untick it. \(wispName) grows a little with your best habit streak and glows brighter on days you do them all. Swipe to delete; hold to rename.")
                 }
@@ -225,6 +254,7 @@ struct HabitsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(isPresented: $adding) { HabitEditor(habit: nil) }
+            .fullScreenCover(isPresented: $breathing) { BreathingView() }
             .sheet(item: $editing) { habit in HabitEditor(habit: habit) }
         }
         .tint(.listenAccent)

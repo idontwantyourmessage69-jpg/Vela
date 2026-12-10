@@ -153,6 +153,7 @@ struct LauncherSettingsView: View {
     @AppStorage("launcherBackground") private var background: LauncherBackground = .plain
     @AppStorage("lockedModes") private var lockedRaw = ""
     @AppStorage("orbEnabled") private var orbEnabled = true
+    @AppStorage(LauncherHome.key) private var homeOn = true
 
     var body: some View {
         let order = LauncherPrefs.order(orderRaw)
@@ -191,10 +192,11 @@ struct LauncherSettingsView: View {
                         ForEach(LauncherBackground.allCases) { Text($0.label).tag($0) }
                     }
                     Toggle("Pet Orb", isOn: $orbEnabled)
+                    Toggle("Home Screen Extras", isOn: $homeOn)
                 } header: {
                     Text("Look")
                 } footer: {
-                    Text("Visualizer shows the song playing (powered down when nothing is). Orb Glow breathes in your orb's colour.")
+                    Text("Visualizer shows the song playing (powered down when nothing is). Orb Glow breathes in your orb's colour. Home Screen Extras adds the song playing, a line about today and shortcuts; off brings back the classic launcher.")
                 }
 
                 Section {

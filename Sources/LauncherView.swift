@@ -13,15 +13,27 @@ struct LauncherView: View {
     @AppStorage("launcherBackground") private var background: LauncherBackground = .plain
     @AppStorage("lockedModes") private var lockedRaw = ""
     @State private var showSettings = false
+    @AppStorage(LauncherHome.key) private var homeOn = true
+    @EnvironmentObject private var player: PlayerController
 
     var body: some View {
+        ZStack {
+            LauncherBackdrop(style: background)
+            if homeOn {
+                ScrollView(showsIndicators: false) { column }
+            } else {
+                column
+            }
+        }
+        .sheet(isPresented: $showSettings) { LauncherSettingsView() }
+        .sheet(isPresented: $showSearch) { GlobalSearchView(onAction: onAction) }
+    }
+
+    private var column: some View {
         let hidden = LauncherPrefs.set(hiddenRaw)
         let modes = LauncherPrefs.order(orderRaw).filter { !hidden.contains($0) }
         let locked = LauncherPrefs.set(lockedRaw)
-        ZStack {
-            LauncherBackdrop(style: background)
-
-            VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: homeOn ? 14 : 16) {
                 Spacer(minLength: 24)
 
                 HStack(alignment: .center, spacing: 8) {
@@ -47,6 +59,11 @@ struct LauncherView: View {
 
                 LauncherSearchBar { showSearch = true }
 
+                if homeOn {
+                    LauncherNowPlaying { onAction(.listen) }
+                    LauncherTodayLine()
+                }
+
                 ExpiryBanner()
 
                 ForEach(modes) { mode in
@@ -55,11 +72,17 @@ struct LauncherView: View {
                         subtitle: mode.subtitle,
                         symbol: mode.symbol,
                         colors: [mode.accent, mode.accent.opacity(0.55)],
-                        locked: locked.contains(mode)
+                        locked: locked.contains(mode),
+                        compact: homeOn
                     ) { onPick(mode) }
                 }
 
-                Spacer()
+                if homeOn {
+                    LauncherShortcuts(onAction: onAction)
+                        .padding(.top, 2)
+                }
+
+                Spacer(minLength: homeOn ? 8 : nil)
 
                 ZStack {
                     Text(Self.versionLabel)
@@ -83,9 +106,7 @@ struct LauncherView: View {
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
-        }
-        .sheet(isPresented: $showSettings) { LauncherSettingsView() }
-        .sheet(isPresented: $showSearch) { GlobalSearchView(onAction: onAction) }
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.current?.id)
     }
 
     /// Shown at the bottom so you can tell which build is installed.
@@ -153,22 +174,25 @@ private struct ModeCard: View {
     let symbol: String
     let colors: [Color]
     var locked = false
+    /// Smaller, for the home-screen launcher where more sits around the cards.
+    var compact = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 18) {
+            HStack(spacing: compact ? 14 : 18) {
                 Image(systemName: symbol)
-                    .font(.system(size: 34, weight: .semibold))
-                    .frame(width: 64, height: 64)
-                    .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .font(.system(size: compact ? 24 : 34, weight: .semibold))
+                    .frame(width: compact ? 46 : 64, height: compact ? 46 : 64)
+                    .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: compact ? 12 : 16, style: .continuous))
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: compact ? 2 : 4) {
                     Text(title)
-                        .font(.title2.weight(.bold))
+                        .font(compact ? .title3.weight(.bold) : .title2.weight(.bold))
                     Text(subtitle)
-                        .font(.subheadline)
+                        .font(compact ? .footnote : .subheadline)
                         .opacity(0.85)
+                        .lineLimit(compact ? 1 : nil)
                         .multilineTextAlignment(.leading)
                 }
 
@@ -179,8 +203,8 @@ private struct ModeCard: View {
                     .opacity(0.7)
             }
             .foregroundStyle(.white)
-            .padding(20)
-            .frame(maxWidth: .infinity, minHeight: 104)
+            .padding(compact ? 14 : 20)
+            .frame(maxWidth: .infinity, minHeight: compact ? 76 : 104)
             .background(
                 LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
                 in: RoundedRectangle(cornerRadius: 26, style: .continuous)

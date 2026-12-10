@@ -5,6 +5,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A newer push cancels an older build still running, so an old IPA can never replace a newer one.
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
+
 permissions:
   contents: write   # needed to publish the "latest" release
 

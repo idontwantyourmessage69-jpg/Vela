@@ -124,6 +124,8 @@ struct PlaybackSettingsSection: View {
 /// Now Playing › speed: slowed, normal, sped up or nightcore.
 struct SpeedSheet: View {
     @EnvironmentObject private var player: PlayerController
+    /// Shown as a page inside Now Playing rather than as its own sheet.
+    var embedded = false
 
     private struct Preset: Identifiable {
         let name: String
@@ -278,7 +280,22 @@ struct SpeedSheet: View {
             Spacer(minLength: 0)
         }
         .padding(20)
-        .presentationDetents([.height(680), .large])
-        .presentationDragIndicator(.visible)
+        .modifier(SpeedSheetSizing(active: !embedded))
+    }
+}
+
+/// Sheet height for the sound controls (only when they are their own sheet; inside Now Playing
+/// it would resize Now Playing itself).
+private struct SpeedSheetSizing: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .presentationDetents([.height(680), .large])
+                .presentationDragIndicator(.visible)
+        } else {
+            content
+        }
     }
 }

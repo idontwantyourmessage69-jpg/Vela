@@ -17,6 +17,9 @@ struct NowPlayingView: View {
     @State private var showShuffleSettings = false
     @State private var tagTarget: TrackSelection?
     @State private var showSpeed = false
+    /// Swipeable pages (cover, lyrics, sound, up next); off brings back the single-screen layout.
+    @AppStorage("nowPlayingPages") private var pagesOn = true
+    @State private var page: NowPlayingPage = .cover
     @AppStorage("beatHaptics") private var beatHaptics = false
     @AppStorage("orbEnabled") private var orbEnabled = true
     @AppStorage("orbNowPlaying") private var orbNowPlaying = true
@@ -96,6 +99,122 @@ struct NowPlayingView: View {
         VStack(spacing: 0) {
             header(for: track)
 
+            if pagesOn {
+                pages(for: track)
+            } else {
+                classicArea(for: track)
+            }
+
+            titleRow(for: track)
+
+            scrubber
+                .padding(.top, 18)
+
+            transport
+                .padding(.top, 14)
+
+            bottomRow
+        }
+        .padding(.horizontal, 24)
+    }
+
+    // MARK: Pages
+
+    private func pages(for track: Track) -> some View {
+        VStack(spacing: 6) {
+            TabView(selection: $page) {
+                // Only the page on screen (and its neighbour) draws a live visualizer.
+                Group {
+                    if page == .cover || page == .lyrics {
+                        coverArea(for: track)
+                    } else {
+                        Color.clear
+                    }
+                }
+                    .overlay(alignment: .bottomLeading) {
+                        if showNowPlayingOrb { NowPlayingOrb(track: track) }
+                    }
+                    .tag(NowPlayingPage.cover)
+                ZStack {
+                    if artMode == .visualizer && page == .lyrics {
+                        LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id))
+                            .opacity(0.28)
+                            .allowsHitTesting(false)
+                    }
+                    LyricsView(track: track)
+                }
+                .tag(NowPlayingPage.lyrics)
+                ScrollView(showsIndicators: false) {
+                    SpeedSheet(embedded: true)
+                    Button {
+                        Haptics.tap()
+                        showEqualizer = true
+                    } label: {
+                        Label("Equalizer", systemImage: "slider.vertical.3")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+                }
+                .tag(NowPlayingPage.sound)
+                QueueList()
+                    .tag(NowPlayingPage.queue)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(maxHeight: .infinity)
+
+            pagePicker
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private var pagePicker: some View {
+        HStack(spacing: 4) {
+            ForEach(NowPlayingPage.allCases) { item in
+                let on = page == item
+                Button {
+                    Haptics.tap()
+                    withAnimation(.easeInOut(duration: 0.25)) { page = item }
+                } label: {
+                    Text(item.title)
+                        .font(.caption.weight(on ? .bold : .medium))
+                        .foregroundStyle(on ? Color.black : Color.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(on ? Color.listenAccent : Color.clear))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: page)
+    }
+
+    @ViewBuilder
+    private func coverArea(for track: Track) -> some View {
+        if artMode == .visualizer {
+            // Tap to switch between the ring and the sphere.
+            LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    visualizerStyle = visualizerStyle == .ring ? .sphere : .ring
+                }
+                .padding(.vertical, 8)
+        } else {
+            ArtworkView(track: track, corner: 14)
+                .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                .scaleEffect(player.isPlaying ? 1 : 0.86)
+                .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
+                .padding(.vertical, 16)
+        }
+    }
+
+    // MARK: Classic layout
+
+    private func classicArea(for track: Track) -> some View {
             Group {
                 if showQueue {
                     QueueList()
@@ -131,7 +250,9 @@ struct NowPlayingView: View {
                         .transition(.scale.combined(with: .opacity))
                 }
             }
+    }
 
+    private func titleRow(for track: Track) -> some View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(track.title)
@@ -167,13 +288,9 @@ struct NowPlayingView: View {
                 .buttonStyle(.plain)
             }
             .padding(.top, 8)
+    }
 
-            scrubber
-                .padding(.top, 18)
-
-            transport
-                .padding(.top, 14)
-
+    private var bottomRow: some View {
             HStack {
                 AirPlayButton()
                     .frame(width: 44, height: 44)
@@ -192,6 +309,7 @@ struct NowPlayingView: View {
                     .accessibilityLabel(beatHaptics ? "Turn off beat haptics" : "Turn on beat haptics")
                 }
                 Spacer()
+                if !pagesOn {
                 Button {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         showLyrics.toggle()
@@ -216,11 +334,10 @@ struct NowPlayingView: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Up Next")
+                }
             }
             .padding(.top, 12)
             .padding(.bottom, 8)
-        }
-        .padding(.horizontal, 24)
     }
 
     private func header(for track: Track) -> some View {
@@ -232,7 +349,7 @@ struct NowPlayingView: View {
             }
             Spacer()
             VStack(spacing: 1) {
-                Text(showQueue ? "Up Next" : showLyrics ? "Lyrics" : "Now Playing")
+                Text(pagesOn ? (page == .cover ? "Now Playing" : page.title) : showQueue ? "Up Next" : showLyrics ? "Lyrics" : "Now Playing")
                     .font(.caption.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.secondary)
@@ -252,7 +369,11 @@ struct NowPlayingView: View {
             Spacer()
             Button {
                 Haptics.tap()
-                showSpeed = true
+                if pagesOn {
+                    withAnimation(.easeInOut(duration: 0.25)) { page = .sound }
+                } else {
+                    showSpeed = true
+                }
             } label: {
                 if abs(player.speed - 1) < 0.001 && player.reverb < 0.005 && player.bassBoost == 0 {
                     Image(systemName: "speedometer")
@@ -296,6 +417,9 @@ struct NowPlayingView: View {
                 }
                 Picker("Artwork", selection: $artMode) {
                     ForEach(ArtMode.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle(isOn: $pagesOn) {
+                    Label("Swipeable Pages", systemImage: "rectangle.split.3x1")
                 }
                 Button(role: .destructive) {
                     player.stop()
@@ -521,5 +645,19 @@ struct QueueList: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+    }
+}
+
+/// The swipeable pages of Now Playing.
+enum NowPlayingPage: Int, CaseIterable, Identifiable {
+    case cover, lyrics, sound, queue
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .cover: return "Cover"
+        case .lyrics: return "Lyrics"
+        case .sound: return "Sound"
+        case .queue: return "Up Next"
+        }
     }
 }

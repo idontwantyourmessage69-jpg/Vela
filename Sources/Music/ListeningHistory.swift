@@ -101,7 +101,7 @@ final class ListeningHistory: ObservableObject {
     private func save() {
         guard isLoaded else { return }
         let snapshot = events
-        let source = self.file
+        let file = self.file
         Self.saveQueue.async {
             if let data = try? JSONEncoder().encode(snapshot) {
                 try? data.write(to: file, options: .atomic)

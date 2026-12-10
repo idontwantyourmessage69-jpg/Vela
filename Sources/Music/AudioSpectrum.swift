@@ -98,6 +98,23 @@ final class AudioSpectrum {
         lock.unlock()
     }
 
+    // MARK: - Reverb setting (read on the audio thread)
+
+    /// 0 = off, 1 = a big hall. Kept between launches under "playbackReverb".
+    private var reverbAmount: Float = Float(min(1, max(0, UserDefaults.standard.double(forKey: "playbackReverb"))))
+
+    func setReverb(_ amount: Float) {
+        lock.lock()
+        reverbAmount = min(1, max(0, amount))
+        lock.unlock()
+    }
+
+    fileprivate func reverbSnapshot() -> Float {
+        lock.lock()
+        defer { lock.unlock() }
+        return reverbAmount
+    }
+
     fileprivate func eqSnapshot() -> (enabled: Bool, gains: [Float], version: Int) {
         lock.lock()
         defer { lock.unlock() }
@@ -174,6 +191,10 @@ final class AudioTapHandle {
     private var eqSetup: vDSP_biquad_Setup?
     private var builtVersion = -1
     private var delays: [[Float]] = []
+    /// One reverb per channel, made when first needed.
+    private var reverbs: [Freeverb] = []
+    /// Eases toward the setting so moving the slider (or turning it off) never clicks.
+    private var reverbLevel: Float = 0
 
     fileprivate init(owner: AudioSpectrum, gain: Float) {
         self.owner = owner
@@ -192,6 +213,11 @@ final class AudioTapHandle {
             builtVersion = eq.version
         }
         let level = gain
+        let reverbTarget = owner.reverbSnapshot()
+        reverbLevel += (reverbTarget - reverbLevel) * 0.25
+        if reverbTarget == 0 && reverbLevel < 0.002 { reverbLevel = 0 }
+        let reverbOn = reverbLevel > 0
+        var reverbChannel = 0
 
         for (index, buffer) in buffers.enumerated() {
             guard let data = buffer.mData else { continue }
@@ -212,8 +238,19 @@ final class AudioTapHandle {
                 var g = level
                 vDSP_vsmul(samples, 1, &g, samples, 1, vDSP_Length(count))
             }
+            // Reverb (each channel gets its own, slightly different, for a wide stereo sound).
+            if reverbOn {
+                let rate = sampleRate
+                for c in 0..<channels {
+                    if reverbs.count <= reverbChannel {
+                        reverbs.append(Freeverb(sampleRate: rate, spread: reverbs.count % 2 == 1))
+                    }
+                    reverbs[reverbChannel].process(samples + c, frames: count / channels, stride: channels, amount: reverbLevel)
+                    reverbChannel += 1
+                }
+            }
             // Keep boosted audio from distorting.
-            if eq.enabled || level > 1 {
+            if eq.enabled || level > 1 || reverbOn {
                 var low: Float = -1
                 var high: Float = 1
                 vDSP_vclip(samples, 1, &low, &high, samples, 1, vDSP_Length(count))
@@ -295,4 +332,98 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, numberFrame
     guard status == noErr else { return }
     let handle = Unmanaged<AudioTapHandle>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
     handle.process(bufferListInOut, frames: Int(numberFramesOut.pointee))
+}
+
+// MARK: - Reverb
+
+/// The classic Freeverb (Jezar at Dreampoint, public domain): eight damped comb filters
+/// in parallel, then four all-pass filters in a row. `amount` goes from a small room to a big hall.
+final class Freeverb {
+    private static let combTuning = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617]
+    private static let allpassTuning = [556, 441, 341, 225]
+
+    private struct Line {
+        let buffer: UnsafeMutablePointer<Float>
+        let length: Int
+        var index = 0
+        var store: Float = 0
+    }
+
+    private var combs: [Line] = []
+    private var allpasses: [Line] = []
+    private var input: UnsafeMutablePointer<Float>
+    private var output: UnsafeMutablePointer<Float>
+    private var capacity = 4096
+
+    init(sampleRate: Double, spread: Bool) {
+        let scale = sampleRate / 44_100
+        let extra = spread ? 23 : 0
+        func line(_ tuning: Int) -> Line {
+            let length = max(1, Int(Double(tuning + extra) * scale))
+            let buffer = UnsafeMutablePointer<Float>.allocate(capacity: length)
+            buffer.initialize(repeating: 0, count: length)
+            return Line(buffer: buffer, length: length)
+        }
+        combs = Self.combTuning.map { line($0) }
+        allpasses = Self.allpassTuning.map { line($0) }
+        input = .allocate(capacity: capacity)
+        output = .allocate(capacity: capacity)
+    }
+
+    deinit {
+        for l in combs { l.buffer.deallocate() }
+        for l in allpasses { l.buffer.deallocate() }
+        input.deallocate()
+        output.deallocate()
+    }
+
+    func process(_ samples: UnsafeMutablePointer<Float>, frames: Int, stride: Int, amount: Float) {
+        guard frames > 0 else { return }
+        if frames > capacity {
+            input.deallocate()
+            output.deallocate()
+            capacity = frames
+            input = .allocate(capacity: capacity)
+            output = .allocate(capacity: capacity)
+        }
+        let feedback: Float = 0.7 + 0.28 * (0.45 + 0.55 * amount)
+        let damp: Float = 0.25
+        let wet: Float = 0.9 * amount
+        let dry: Float = 1 - 0.35 * amount
+
+        for i in 0..<frames {
+            input[i] = samples[i * stride] * 0.015
+            output[i] = 0
+        }
+        for c in combs.indices {
+            var l = combs[c]
+            let buffer = l.buffer
+            for i in 0..<frames {
+                let y = buffer[l.index]
+                l.store = y * (1 - damp) + l.store * damp
+                buffer[l.index] = input[i] + l.store * feedback
+                l.index += 1
+                if l.index >= l.length { l.index = 0 }
+                output[i] += y
+            }
+            combs[c] = l
+        }
+        for a in allpasses.indices {
+            var l = allpasses[a]
+            let buffer = l.buffer
+            for i in 0..<frames {
+                let held = buffer[l.index]
+                let x = output[i]
+                buffer[l.index] = x + held * 0.5
+                output[i] = held - x
+                l.index += 1
+                if l.index >= l.length { l.index = 0 }
+            }
+            allpasses[a] = l
+        }
+        for i in 0..<frames {
+            let j = i * stride
+            samples[j] = samples[j] * dry + output[i] * wet
+        }
+    }
 }

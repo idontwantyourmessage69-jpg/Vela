@@ -245,12 +245,12 @@ struct NowPlayingView: View {
                 Haptics.tap()
                 showSpeed = true
             } label: {
-                if abs(player.speed - 1) < 0.001 {
+                if abs(player.speed - 1) < 0.001 && player.reverb < 0.005 {
                     Image(systemName: "speedometer")
                         .font(.title3)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(String(format: "%.2f\u{00D7}", player.speed))
+                    Text(abs(player.speed - 1) < 0.001 ? "Reverb" : String(format: "%.2f\u{00D7}", player.speed) + (player.reverb > 0.005 ? " \u{2022} R" : ""))
                         .font(.caption.weight(.bold).monospacedDigit())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)

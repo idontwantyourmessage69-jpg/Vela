@@ -55,6 +55,8 @@ final class PlayerController: ObservableObject {
     @Published private(set) var speed: Double = min(1.25, max(0.75, UserDefaults.standard.object(forKey: "playbackSpeed") as? Double ?? 1))
     /// Keep the original pitch when the speed changes (off: slowed / nightcore sound).
     @Published private(set) var keepPitch: Bool = UserDefaults.standard.bool(forKey: "speedKeepsPitch")
+    /// Reverb, 0 (off) to 1 (a big hall). Kept between launches.
+    @Published private(set) var reverb: Double = min(1, max(0, UserDefaults.standard.double(forKey: "playbackReverb")))
 
     private let library: MusicLibrary
     /// The player for the current song. Swapped for a fresh one at each crossfade.
@@ -283,6 +285,14 @@ final class PlayerController: ObservableObject {
         keepPitch = on
         UserDefaults.standard.set(on, forKey: "speedKeepsPitch")
         applySpeed()
+    }
+
+    func setReverb(_ value: Double) {
+        let clamped = min(1, max(0, (value * 100).rounded() / 100))
+        guard clamped != reverb else { return }
+        reverb = clamped
+        UserDefaults.standard.set(clamped, forKey: "playbackReverb")
+        spectrum.setReverb(Float(clamped))
     }
 
     /// Slowed / nightcore: the pitch follows the speed, like a record. Otherwise it stays put.

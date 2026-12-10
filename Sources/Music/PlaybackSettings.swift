@@ -129,15 +129,26 @@ struct SpeedSheet: View {
         let name: String
         let speed: Double
         let keepPitch: Bool?
+        var reverb: Double? = nil
         var id: String { name }
     }
 
     private static let presets = [
         Preset(name: "Slowed", speed: 0.85, keepPitch: false),
-        Preset(name: "Normal", speed: 1, keepPitch: nil),
+        Preset(name: "Normal", speed: 1, keepPitch: nil, reverb: 0),
         Preset(name: "Sped Up", speed: 1.15, keepPitch: false),
         Preset(name: "Nightcore", speed: 1.25, keepPitch: false),
     ]
+
+    static func reverbName(_ amount: Double) -> String {
+        switch amount {
+        case ..<0.01: return "Off"
+        case ..<0.3: return "Small Room"
+        case ..<0.6: return "Hall"
+        case ..<0.85: return "Big Hall"
+        default: return "Cathedral"
+        }
+    }
 
     static func modeName(speed: Double, keepPitch: Bool) -> String {
         if speed < 0.98 { return keepPitch ? "Slower" : "Slowed" }
@@ -154,7 +165,7 @@ struct SpeedSheet: View {
             VStack(spacing: 2) {
                 Text(String(format: "%.2f\u{00D7}", player.speed))
                     .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
-                Text(Self.modeName(speed: player.speed, keepPitch: player.keepPitch))
+                Text(Self.modeName(speed: player.speed, keepPitch: player.keepPitch) + (player.reverb > 0.005 ? " + Reverb" : ""))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(accent)
             }
@@ -173,6 +184,7 @@ struct SpeedSheet: View {
                     Button {
                         Haptics.tap()
                         if let keep = preset.keepPitch { player.setKeepPitch(keep) }
+                        if let reverb = preset.reverb { player.setReverb(reverb) }
                         player.setSpeed(preset.speed)
                     } label: {
                         Text(preset.name)
@@ -188,16 +200,53 @@ struct SpeedSheet: View {
                 }
             }
 
+            VStack(spacing: 6) {
+                HStack {
+                    Text("Reverb").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(Self.reverbName(player.reverb))
+                        .font(.subheadline)
+                        .foregroundStyle(player.reverb > 0.005 ? accent : .secondary)
+                }
+                HStack(spacing: 10) {
+                    Image(systemName: "square").foregroundStyle(.secondary)
+                    Slider(value: Binding(get: { player.reverb }, set: { player.setReverb($0) }), in: 0...1, step: 0.05)
+                        .tint(accent)
+                    Image(systemName: "building.columns.fill").foregroundStyle(.secondary)
+                }
+            }
+
+            let slowedReverb = abs(player.speed - 0.85) < 0.001 && !player.keepPitch && player.reverb >= 0.45
+            Button {
+                Haptics.tap()
+                if slowedReverb {
+                    player.setSpeed(1)
+                    player.setReverb(0)
+                } else {
+                    player.setKeepPitch(false)
+                    player.setSpeed(0.85)
+                    player.setReverb(0.55)
+                }
+            } label: {
+                Label("Slowed + Reverb", systemImage: "moon.stars.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .foregroundStyle(slowedReverb ? Color.black : Color.white)
+                    .background(Capsule().fill(slowedReverb ? accent : Color.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+
             Toggle("Keep Original Pitch", isOn: Binding(get: { player.keepPitch }, set: { player.setKeepPitch($0) }))
 
-            Text("With the pitch following the speed, slower sounds deeper and faster sounds higher, like a record. Keep Original Pitch only changes the tempo. The speed stays until you change it; Wisp moves to match.")
+            Text("With the pitch following the speed, slower sounds deeper and faster sounds higher, like a record. Keep Original Pitch only changes the tempo. Reverb goes from a small room to a cathedral; it works on songs in your library, not streams. Everything stays until you change it; Wisp moves to match.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
         }
         .padding(20)
-        .presentationDetents([.height(400)])
+        .presentationDetents([.height(560), .large])
         .presentationDragIndicator(.visible)
     }
 }

@@ -44,96 +44,149 @@ enum ZipArchive {
         if let copyError { throw copyError }
     }
 
-    /// Unpacks a zip into `folder`. Returns how many files came out.
-    @discardableResult
-    static func unzip(_ zip: URL, into folder: URL) throws -> Int {
-        let data = try Data(contentsOf: zip, options: .mappedIfSafe)
-        let fm = FileManager.default
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    /// One file (or folder) listed in a zip's table of contents.
+    struct Entry {
+        let name: String
+        let flags: Int
+        let method: Int
+        let compressed: Int
+        let size: Int
+        let localOffset: Int
+        var isFolder: Bool { name.hasSuffix("/") }
+    }
 
-        func u16(_ at: Int) throws -> Int {
-            guard at >= 0, at + 2 <= data.count else { throw ZipError.damaged }
-            return Int(data[data.startIndex + at]) | Int(data[data.startIndex + at + 1]) << 8
-        }
-        func u32(_ at: Int) throws -> Int {
-            guard at >= 0, at + 4 <= data.count else { throw ZipError.damaged }
-            let low = try u16(at)
-            let high = try u16(at + 2)
-            return low | high << 16
-        }
+    private static func u16(_ data: Data, _ at: Int) throws -> Int {
+        guard at >= 0, at + 2 <= data.count else { throw ZipError.damaged }
+        return Int(data[data.startIndex + at]) | Int(data[data.startIndex + at + 1]) << 8
+    }
 
+    private static func u32(_ data: Data, _ at: Int) throws -> Int {
+        let low = try u16(data, at)
+        let high = try u16(data, at + 2)
+        return low | high << 16
+    }
+
+    private static func u64(_ data: Data, _ at: Int) throws -> Int {
+        let low = try u32(data, at)
+        let high = try u32(data, at + 4)
+        return low | high << 32
+    }
+
+    /// Reads a zip's table of contents (including big Zip64 archives).
+    static func entries(of data: Data) throws -> [Entry] {
         // The end-of-directory record is in the last 64 KB.
         var end = -1
         var i = data.count - 22
         let stop = max(0, data.count - 65_557)
         while i >= stop {
-            if try u32(i) == 0x0605_4B50 { end = i; break }
+            if try u32(data, i) == 0x0605_4B50 { end = i; break }
             i -= 1
         }
         guard end >= 0 else { throw ZipError.notZip }
-        let count = try u16(end + 10)
-        var entry = try u32(end + 16)
-        if count == 0xFFFF || entry == 0xFFFF_FFFF { throw ZipError.unsupported("the Zip64 format") }
+        var count = try u16(data, end + 10)
+        var directory = try u32(data, end + 16)
+        if count == 0xFFFF || directory == 0xFFFF_FFFF {
+            // Zip64: a locator just before the end record points at the bigger record.
+            let locator = end - 20
+            guard locator >= 0, try u32(data, locator) == 0x0706_4B50 else { throw ZipError.damaged }
+            let record = try u64(data, locator + 8)
+            guard try u32(data, record) == 0x0606_4B50 else { throw ZipError.damaged }
+            count = try u64(data, record + 32)
+            directory = try u64(data, record + 48)
+        }
 
+        var result: [Entry] = []
+        var entry = directory
+        for _ in 0..<count {
+            guard try u32(data, entry) == 0x0201_4B50 else { throw ZipError.damaged }
+            let flags = try u16(data, entry + 8)
+            let method = try u16(data, entry + 10)
+            var compressed = try u32(data, entry + 20)
+            var size = try u32(data, entry + 24)
+            let nameLength = try u16(data, entry + 28)
+            let extraLength = try u16(data, entry + 30)
+            let commentLength = try u16(data, entry + 32)
+            var local = try u32(data, entry + 42)
+            guard entry + 46 + nameLength + extraLength <= data.count else { throw ZipError.damaged }
+            let nameBytes = data.subdata(in: (data.startIndex + entry + 46)..<(data.startIndex + entry + 46 + nameLength))
+            let name = String(data: nameBytes, encoding: .utf8)
+                ?? String(data: nameBytes, encoding: .isoLatin1)
+                ?? String(decoding: nameBytes, as: UTF8.self)
+            // Zip64 sizes and offsets live in an extra field.
+            var extra = entry + 46 + nameLength
+            let extraEnd = extra + extraLength
+            while extra + 4 <= extraEnd {
+                let id = try u16(data, extra)
+                let length = try u16(data, extra + 2)
+                if id == 0x0001 {
+                    var p = extra + 4
+                    if size == 0xFFFF_FFFF { size = try u64(data, p); p += 8 }
+                    if compressed == 0xFFFF_FFFF { compressed = try u64(data, p); p += 8 }
+                    if local == 0xFFFF_FFFF { local = try u64(data, p); p += 8 }
+                }
+                extra += 4 + length
+            }
+            entry = extraEnd + commentLength
+            result.append(Entry(name: name, flags: flags, method: method, compressed: compressed, size: size, localOffset: local))
+        }
+        return result
+    }
+
+    /// One entry's bytes, unpacked.
+    static func contents(of entry: Entry, in data: Data) throws -> Data {
+        if entry.flags & 0x1 != 0 { throw ZipError.unsupported("a password") }
+        let local = entry.localOffset
+        guard try u32(data, local) == 0x0403_4B50 else { throw ZipError.damaged }
+        let localNameLength = try u16(data, local + 26)
+        let localExtraLength = try u16(data, local + 28)
+        let start = local + 30 + localNameLength + localExtraLength
+        guard start + entry.compressed <= data.count else { throw ZipError.damaged }
+        let packed = data.subdata(in: (data.startIndex + start)..<(data.startIndex + start + entry.compressed))
+        switch entry.method {
+        case 0:
+            return packed
+        case 8:
+            if entry.size == 0 { return Data() }
+            var buffer = Data(count: entry.size)
+            let produced = buffer.withUnsafeMutableBytes { dst in
+                packed.withUnsafeBytes { src in
+                    compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, entry.size,
+                                              src.bindMemory(to: UInt8.self).baseAddress!, entry.compressed,
+                                              nil, COMPRESSION_ZLIB)
+                }
+            }
+            guard produced == entry.size else { throw ZipError.damaged }
+            return buffer
+        default:
+            throw ZipError.unsupported("compression method \(entry.method)")
+        }
+    }
+
+    /// Unpacks a zip into `folder`. Returns how many files came out.
+    /// - skipExisting: leave files that are already there alone (restoring a backup) instead of
+    ///   writing a numbered copy.
+    /// - mapping: where each entry goes inside the folder (nil leaves it out); default keeps its path.
+    @discardableResult
+    static func unzip(_ zip: URL, into folder: URL, skipExisting: Bool = false, mapping: ((String) -> String?)? = nil) throws -> Int {
+        let data = try Data(contentsOf: zip, options: .alwaysMapped)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let base = folder.standardizedFileURL.path
         var written = 0
-        for _ in 0..<count {
-            guard try u32(entry) == 0x0201_4B50 else { throw ZipError.damaged }
-            let flags = try u16(entry + 8)
-            let method = try u16(entry + 10)
-            let compressed = try u32(entry + 20)
-            let size = try u32(entry + 24)
-            let nameLength = try u16(entry + 28)
-            let extraLength = try u16(entry + 30)
-            let commentLength = try u16(entry + 32)
-            let local = try u32(entry + 42)
-            guard entry + 46 + nameLength <= data.count else { throw ZipError.damaged }
-            let nameBytes = data.subdata(in: (data.startIndex + entry + 46)..<(data.startIndex + entry + 46 + nameLength))
-            let name = (flags & 0x800 != 0 ? String(data: nameBytes, encoding: .utf8) : nil)
-                ?? String(data: nameBytes, encoding: .utf8)
-                ?? String(decoding: nameBytes, as: UTF8.self)
-            entry += 46 + nameLength + extraLength + commentLength
-
+        for entry in try entries(of: data) {
+            let raw = entry.name
             // Skip Mac clutter and anything trying to escape the folder.
-            if name.hasPrefix("__MACOSX/") || name.split(separator: "/").contains("..") || (name as NSString).lastPathComponent == ".DS_Store" { continue }
-            if flags & 0x1 != 0 { throw ZipError.unsupported("a password") }
+            if raw.hasPrefix("__MACOSX/") || raw.split(separator: "/").contains("..") || (raw as NSString).lastPathComponent == ".DS_Store" { continue }
+            let mapped: String? = mapping.map { $0(raw) } ?? raw
+            guard let name = mapped, !name.isEmpty else { continue }
             let target = folder.appendingPathComponent(name).standardizedFileURL
-            guard target.path.hasPrefix(base + "/") || target.path == base else { continue }
-            if name.hasSuffix("/") {
+            guard target.path.hasPrefix(base + "/") else { continue }
+            if entry.isFolder {
                 try fm.createDirectory(at: target, withIntermediateDirectories: true)
                 continue
             }
-            if compressed == 0xFFFF_FFFF || size == 0xFFFF_FFFF { throw ZipError.unsupported("the Zip64 format") }
-
-            guard try u32(local) == 0x0403_4B50 else { throw ZipError.damaged }
-            let localNameLength = try u16(local + 26)
-            let localExtraLength = try u16(local + 28)
-            let start = local + 30 + localNameLength + localExtraLength
-            guard start + compressed <= data.count else { throw ZipError.damaged }
-            let packed = data.subdata(in: (data.startIndex + start)..<(data.startIndex + start + compressed))
-
-            let output: Data
-            switch method {
-            case 0:
-                output = packed
-            case 8:
-                if size == 0 {
-                    output = Data()
-                } else {
-                    var buffer = Data(count: size)
-                    let produced = buffer.withUnsafeMutableBytes { dst in
-                        packed.withUnsafeBytes { src in
-                            compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, size,
-                                                      src.bindMemory(to: UInt8.self).baseAddress!, compressed,
-                                                      nil, COMPRESSION_ZLIB)
-                        }
-                    }
-                    guard produced == size else { throw ZipError.damaged }
-                    output = buffer
-                }
-            default:
-                throw ZipError.unsupported("compression method \(method)")
-            }
+            if skipExisting, fm.fileExists(atPath: target.path) { continue }
+            let output = try contents(of: entry, in: data)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             var destination = target
             var n = 2

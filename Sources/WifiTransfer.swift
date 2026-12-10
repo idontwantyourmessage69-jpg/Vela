@@ -17,9 +17,14 @@ final class TransferServer: ObservableObject {
     @Published private(set) var received: [Received] = []
     /// The upload in progress: file name and 0–1.
     @Published private(set) var uploading: (name: String, progress: Double)?
+    /// A full backup being downloaded by the computer: bytes sent and the rough total.
+    @Published private(set) var sending: (sent: Int, total: Int)?
+    /// A backup zip dropped on the page, waiting for the go-ahead on the phone.
+    @Published fileprivate(set) var pendingRestore: URL?
 
     let token: String
     fileprivate let library: MusicLibrary
+    fileprivate let history: ListeningHistory
     private var listener: NWListener?
     private var port: UInt16 = 8080
     fileprivate let queue = DispatchQueue(label: "vela.transfer")
@@ -27,8 +32,9 @@ final class TransferServer: ObservableObject {
     fileprivate var connections: [ObjectIdentifier: TransferConnection] = [:]
     private var refreshWork: DispatchWorkItem?
 
-    init(library: MusicLibrary) {
+    init(library: MusicLibrary, history: ListeningHistory) {
         self.library = library
+        self.history = history
         let letters = Array("abcdefghjkmnpqrstuvwxyz23456789")
         token = String((0..<5).map { _ in letters.randomElement()! })
     }
@@ -120,6 +126,31 @@ final class TransferServer: ObservableObject {
         }
     }
 
+    fileprivate func sendingProgress(_ value: (sent: Int, total: Int)?) {
+        DispatchQueue.main.async { self.sending = value }
+    }
+
+    /// A zip arrived: a full backup waits for the go-ahead; anything else is unzipped into Music.
+    fileprivate func didReceiveZip(_ zip: URL, name: String, isBackup: Bool) {
+        DispatchQueue.main.async {
+            self.uploading = nil
+            if isBackup {
+                if let old = self.pendingRestore { try? FileManager.default.removeItem(at: old) }
+                self.pendingRestore = zip
+                return
+            }
+            let folder = self.library.musicFolder.appendingPathComponent((name as NSString).deletingPathExtension, isDirectory: true)
+            Task.detached(priority: .userInitiated) {
+                let count = (try? ZipArchive.unzip(zip, into: folder)) ?? 0
+                try? FileManager.default.removeItem(at: zip)
+                await MainActor.run {
+                    self.received.insert(Received(name: "\(name) (\(count) file\(count == 1 ? "" : "s") unzipped)", size: 0), at: 0)
+                    Task { await self.library.refresh() }
+                }
+            }
+        }
+    }
+
     /// The phone's address on Wi-Fi (IPv4 on en0).
     static func wifiAddress() -> String? {
         var pointer: UnsafeMutablePointer<ifaddrs>?
@@ -139,10 +170,10 @@ final class TransferServer: ObservableObject {
         return result
     }
 
-    /// Only songs Vela can play are accepted.
+    /// Songs Vela can play, and zips (of songs, or a full Vela backup).
     fileprivate static func accepts(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()
-        return MusicLibrary.audioExtensions.contains(ext)
+        return MusicLibrary.audioExtensions.contains(ext) || ext == "zip"
     }
 }
 
@@ -188,6 +219,8 @@ fileprivate final class TransferConnection {
         if let uploadTemp { try? FileManager.default.removeItem(at: uploadTemp) }
         if uploadHandle != nil { server?.progress(name: uploadName, fraction: nil) }
         uploadHandle = nil
+        if zipWriter != nil { server?.sendingProgress(nil) }
+        zipWriter = nil
         server?.finished(self)
     }
 
@@ -242,10 +275,12 @@ fileprivate final class TransferConnection {
             respond(200, type: "application/json", body: listJSON(server.library))
         case ("GET", "download"):
             download(query["path"] ?? "", library: server.library)
+        case ("GET", "backup"):
+            sendBackup(server)
         case ("PUT", "upload"), ("POST", "upload"):
             let name = Self.cleanName(query["name"] ?? "")
             guard !name.isEmpty, TransferServer.accepts(name) else {
-                return respond(415, type: "application/json", body: Data("{\"error\":\"Only audio files can be added.\"}".utf8))
+                return respond(415, type: "application/json", body: Data("{\"error\":\"Only songs and zips can be added.\"}".utf8))
             }
             guard let length = Int64(headers["content-length"] ?? ""), length > 0 else {
                 return respond(411, type: "application/json", body: Data("{\"error\":\"Missing length.\"}".utf8))
@@ -299,6 +334,11 @@ fileprivate final class TransferConnection {
         uploadHandle = nil
         guard let temp = uploadTemp, let server else { return close() }
         uploadTemp = nil
+        if (uploadName as NSString).pathExtension.lowercased() == "zip" {
+            let isBackup = WifiBackup.isBackup(temp)
+            server.didReceiveZip(temp, name: uploadName, isBackup: isBackup)
+            return respond(200, type: "application/json", body: Data("{\"ok\":true,\"zip\":true,\"backup\":\(isBackup)}".utf8))
+        }
         let destination = Self.uniqueURL(in: server.library.musicFolder, name: uploadName)
         do {
             try FileManager.default.moveItem(at: temp, to: destination)
@@ -310,6 +350,60 @@ fileprivate final class TransferConnection {
             Diagnostics.log("Wi-Fi transfer couldn't save \(uploadName): \(error.localizedDescription)", area: "Transfer")
             respond(500, type: "application/json", body: Data("{\"error\":\"Couldn't save.\"}".utf8))
         }
+    }
+
+    // MARK: Full backup
+
+    private var zipWriter: ZipStreamWriter?
+    private var lastSendReport = Date.distantPast
+
+    /// Makes a fresh Vela backup, then streams it plus every file as one zip.
+    private func sendBackup(_ server: TransferServer) {
+        Task { @MainActor in
+            do {
+                let file = try await BackupManager.makeBackup(library: server.library, history: server.history)
+                server.queue.async { self.startZip(backupFile: file, server: server) }
+            } catch {
+                Diagnostics.log("Wi-Fi backup couldn't start: \(error.localizedDescription)", area: "Transfer")
+                server.queue.async {
+                    self.respond(500, type: "text/plain", body: Data("Couldn't make the backup: \(error.localizedDescription)".utf8))
+                }
+            }
+        }
+    }
+
+    private func startZip(backupFile: URL, server: TransferServer) {
+        let writer = ZipStreamWriter(items: WifiBackup.items(documents: server.library.documents, backupFile: backupFile))
+        zipWriter = writer
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HHmm"
+        let name = "Vela Backup \(formatter.string(from: Date())).zip"
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=\"\(name)\"\r\n"
+            + "Connection: close\r\nCache-Control: no-store\r\n\r\n"
+        server.sendingProgress((0, writer.estimatedSize))
+        connection.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] error in
+            if error == nil { self?.pump() } else { self?.close() }
+        })
+    }
+
+    /// Sends the next piece once the last one has gone, until the zip is done.
+    private func pump() {
+        guard let writer = zipWriter else { return close() }
+        guard let chunk = writer.nextChunk() else {
+            server?.sendingProgress(nil)
+            zipWriter = nil
+            connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+                self?.close()
+            })
+            return
+        }
+        if Date().timeIntervalSince(lastSendReport) > 0.3 {
+            lastSendReport = Date()
+            server?.sendingProgress((writer.bytesWritten, max(writer.estimatedSize, writer.bytesWritten)))
+        }
+        connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
+            if error == nil { self?.pump() } else { self?.close() }
+        })
     }
 
     // MARK: Song list and downloads
@@ -397,18 +491,23 @@ private enum TransferPage {
     .bar{height:6px;background:#2a2350;border-radius:3px;flex:0 0 160px;overflow:hidden}
     .bar i{display:block;height:100%;width:0;background:#9d8cff}
     a{color:#b3a8ff;text-decoration:none}
+    .btn{display:inline-block;padding:12px 20px;border-radius:12px;background:#7d6cf0;color:#fff;font-weight:600;margin-bottom:8px}
     input[type=search]{width:100%;padding:10px 12px;border-radius:10px;border:1px solid #333;background:#17132a;color:#eee;font-size:15px;margin:8px 0}
     small{color:#777}
     </style></head><body><main>
     <h1>Vela</h1><p>Drop songs here and they go straight into Listen. Keep Vela open on your phone while this runs.</p>
-    <div id="drop"><b>Drop songs here</b><br><small>or click to choose (mp3, m4a, aac, wav, aiff, flac, alac)</small>
-    <input id="pick" type="file" multiple accept="audio/*,.flac,.alac,.m4b" style="display:none"></div>
+    <div id="drop"><b>Drop songs here</b><br><small>or click to choose (mp3, m4a, aac, wav, aiff, flac, alac, or a .zip of songs)</small>
+    <input id="pick" type="file" multiple accept="audio/*,.flac,.alac,.m4b,.zip" style="display:none"></div>
     <div id="queue"></div>
+    <h2>Backup</h2>
+    <p>One zip with everything: your songs and files, plus playlists, likes, tags, history, habits and settings. To restore, drop that zip in the box above; your phone asks before replacing anything. Keep Vela open until the download finishes.</p>
+    <a id="backup" class="btn" href="#">Download Full Backup</a>
     <h2>On your phone</h2><input id="filter" type="search" placeholder="Filter songs"><div id="list"><small>Loading\u{2026}</small></div>
     </main><script>
     const base = location.pathname.replace(/\\/$/, '');
     const drop = document.getElementById('drop'), pick = document.getElementById('pick'), queue = document.getElementById('queue');
     let songs = [];
+    document.getElementById('backup').href = base + '/backup';
     drop.onclick = () => pick.click();
     pick.onchange = () => send([...pick.files]);
     ['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
@@ -423,7 +522,7 @@ private enum TransferPage {
           const x = new XMLHttpRequest();
           x.open('PUT', base + '/upload?name=' + encodeURIComponent(f.name));
           x.upload.onprogress = e => { if (e.lengthComputable) row.querySelector('i').style.width = (100 * e.loaded / e.total) + '%'; row.querySelector('small').textContent = 'sending'; };
-          x.onload = () => { let ok = x.status == 200; let msg = 'added'; try { msg = ok ? 'added' : JSON.parse(x.responseText).error } catch(e) { msg = 'failed' }
+          x.onload = () => { let ok = x.status == 200; let msg = 'added'; try { const r = JSON.parse(x.responseText); msg = ok ? (r.backup ? 'backup received: confirm the restore on your phone' : (r.zip ? 'unzipped into Music' : 'added')) : r.error } catch(e) { msg = ok ? 'added' : 'failed' }
             row.querySelector('small').textContent = msg; if (ok) row.querySelector('i').style.width = '100%'; done(); };
           x.onerror = () => { row.querySelector('small').textContent = 'failed (is Vela still open?)'; done(); };
           x.send(f);
@@ -457,6 +556,7 @@ private enum TransferPage {
 
 struct WifiTransferView: View {
     @EnvironmentObject private var library: MusicLibrary
+    @EnvironmentObject private var history: ListeningHistory
     @Environment(\.dismiss) private var dismiss
     @StateObject private var holder = ServerHolder()
     /// False when pushed inside another navigation stack (Settings), so there's one title bar.
@@ -482,7 +582,7 @@ struct WifiTransferView: View {
         }
         .tint(.listenAccent)
         .onAppear {
-            if holder.server == nil { holder.server = TransferServer(library: library) }
+            if holder.server == nil { holder.server = TransferServer(library: library, history: history) }
             holder.server?.start()
             UIApplication.shared.isIdleTimerDisabled = true
         }
@@ -509,7 +609,12 @@ extension WifiTransferView {
 
 private struct TransferStatusView: View {
     @ObservedObject var server: TransferServer
+    @EnvironmentObject private var library: MusicLibrary
+    @EnvironmentObject private var history: ListeningHistory
+    @EnvironmentObject private var player: PlayerController
     @State private var copied = false
+    @State private var restoring = false
+    @State private var restoreNote: String?
 
     var body: some View {
         List {
@@ -543,7 +648,27 @@ private struct TransferStatusView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
             } footer: {
-                Text("Drop songs onto the page and they go straight into Listen; you can also download songs back to the computer. Keep this screen open while you transfer (the phone stays awake). The code at the end of the address changes each time, so only someone who can see this screen can connect.")
+                Text("Drop songs (or a zip of songs) onto the page and they go straight into Listen; you can also download songs back, or download a full backup of everything and drop it back later to restore. Keep this screen open while you transfer (the phone stays awake). The code at the end of the address changes each time, so only someone who can see this screen can connect.")
+            }
+
+            if let sending = server.sending {
+                Section("Sending a full backup to the computer") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(StorageUsage.text(Int64(sending.sent))) of about \(StorageUsage.text(Int64(sending.total)))")
+                            .font(.subheadline.monospacedDigit())
+                        ProgressView(value: Double(sending.sent), total: Double(max(sending.total, 1)))
+                    }
+                }
+            }
+
+            if restoring || restoreNote != nil {
+                Section("Restore") {
+                    if restoring {
+                        HStack { ProgressView(); Text("Restoring your backup\u{2026}") }
+                    } else if let restoreNote {
+                        Text(restoreNote)
+                    }
+                }
             }
 
             if let uploading = server.uploading {
@@ -562,13 +687,52 @@ private struct TransferStatusView: View {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                             Text(item.name).lineLimit(1)
                             Spacer()
-                            Text(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            if item.size > 0 {
+                                Text(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
             }
+        }
+        .alert("Restore the backup from your computer?",
+               isPresented: Binding(get: { server.pendingRestore != nil && !restoring }, set: { _ in })) {
+            Button("Restore", role: .destructive) {
+                if let zip = server.pendingRestore { restore(zip) }
+            }
+            Button("Cancel", role: .cancel) {
+                if let zip = server.pendingRestore { try? FileManager.default.removeItem(at: zip) }
+                server.pendingRestore = nil
+            }
+        } message: {
+            Text("This replaces Vela's song details, playlists, likes, history, habits and settings with the backup's. Songs in the backup that aren't on this phone are added; songs already here are kept.")
+        }
+    }
+
+    private func restore(_ zip: URL) {
+        server.pendingRestore = nil
+        restoring = true
+        restoreNote = nil
+        let documents = library.documents
+        Task {
+            var json: URL?
+            do {
+                let unpacked = try await Task.detached(priority: .userInitiated) { try WifiBackup.unpack(zip, into: documents) }.value
+                json = unpacked.backup
+                let backup = try await BackupManager.read(unpacked.backup)
+                await BackupManager.restore(backup, library: library, history: history, player: player)
+                await library.refresh()
+                restoreNote = "Restored \(backup.tracks.count) songs' details, \(backup.playlists.count) playlists and your history."
+                    + (unpacked.restoredData ? " Close Vela fully and reopen it to bring back habits, smart playlists, duels and Wisp Cup." : "")
+                Haptics.tap()
+            } catch {
+                restoreNote = "Couldn't restore: \(error.localizedDescription)"
+            }
+            if let json { try? FileManager.default.removeItem(at: json) }
+            try? FileManager.default.removeItem(at: zip)
+            restoring = false
         }
     }
 }

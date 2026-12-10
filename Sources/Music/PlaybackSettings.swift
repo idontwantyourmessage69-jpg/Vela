@@ -168,6 +168,23 @@ struct SpeedSheet: View {
                 Text(Self.modeName(speed: player.speed, keepPitch: player.keepPitch) + (player.reverb > 0.005 ? " + Reverb" : ""))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(accent)
+                let original = abs(player.speed - 1) < 0.001 && player.reverb < 0.005 && !player.keepPitch
+                Button {
+                    Haptics.tap()
+                    player.setSpeed(1)
+                    player.setReverb(0)
+                    player.setKeepPitch(false)
+                } label: {
+                    Label("Reset to Original", systemImage: "arrow.counterclockwise")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .foregroundStyle(original ? Color.secondary : Color.white)
+                        .background(Capsule().fill(Color.white.opacity(original ? 0.05 : 0.15)))
+                }
+                .buttonStyle(.plain)
+                .disabled(original)
+                .padding(.top, 6)
             }
             .padding(.top, 8)
 
@@ -246,7 +263,7 @@ struct SpeedSheet: View {
             Spacer(minLength: 0)
         }
         .padding(20)
-        .presentationDetents([.height(560), .large])
+        .presentationDetents([.height(600), .large])
         .presentationDragIndicator(.visible)
     }
 }

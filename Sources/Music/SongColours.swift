@@ -44,14 +44,18 @@ enum SongHues {
 enum ArtColour {
     /// A small copy of a cover, decoded straight at 64 px (much lighter than loading the full image).
     static func thumbnail(_ url: URL) -> UIImage? {
+        downsample(url, maxPixels: 64).map { UIImage(cgImage: $0) }
+    }
+
+    /// Decodes an image file straight to a small size (much cheaper than decoding it full-size).
+    static func downsample(_ url: URL, maxPixels: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 64,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
             kCGImageSourceShouldCacheImmediately: true,
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: cg)
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     /// 0–1, or -1 when the cover is mostly black, white or grey.

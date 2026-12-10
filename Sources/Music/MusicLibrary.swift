@@ -24,7 +24,18 @@ final class MusicLibrary: ObservableObject {
     let musicFolder: URL
     let artworkFolder: URL
     private let indexFile: URL
-    private let artworkCache = NSCache<NSString, UIImage>()
+    private let artworkCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 40
+        return cache
+    }()
+    /// Small covers for lists, decoded from little files instead of full-size art.
+    private let thumbnailCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 600
+        return cache
+    }()
+    let thumbnailFolder: URL
     private var rescanRequested = false
     private var fillingColours = false
     private var byID: [UUID: Track] = [:]
@@ -41,6 +52,9 @@ final class MusicLibrary: ObservableObject {
             .appendingPathComponent("Vela", isDirectory: true)
         artworkFolder = support.appendingPathComponent("Artwork", isDirectory: true)
         indexFile = support.appendingPathComponent("library.json")
+        thumbnailFolder = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ArtThumbs", isDirectory: true)
+        try? fm.createDirectory(at: thumbnailFolder, withIntermediateDirectories: true)
         for dir in [musicFolder, artworkFolder] {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -60,6 +74,34 @@ final class MusicLibrary: ObservableObject {
         guard let image = UIImage(contentsOfFile: artworkURL(track.id).path) else { return nil }
         artworkCache.setObject(image, forKey: key)
         return image
+    }
+
+    /// The cover at list size (up to 200 px), kept as a small file in Caches so long lists scroll
+    /// without decoding full-size covers. Rebuilt whenever the cover is newer than its thumbnail.
+    func thumbnail(for track: Track) -> UIImage? {
+        guard track.hasArtwork else { return nil }
+        let key = track.id.uuidString as NSString
+        if let cached = thumbnailCache.object(forKey: key) { return cached }
+        let full = artworkURL(track.id)
+        let small = thumbnailFolder.appendingPathComponent("\(track.id.uuidString).jpg")
+        let fm = FileManager.default
+        let fullDate = (try? fm.attributesOfItem(atPath: full.path)[.modificationDate]) as? Date
+        let smallDate = (try? fm.attributesOfItem(atPath: small.path)[.modificationDate]) as? Date
+        if let smallDate, let fullDate, smallDate >= fullDate, let image = UIImage(contentsOfFile: small.path) {
+            thumbnailCache.setObject(image, forKey: key)
+            return image
+        }
+        guard fullDate != nil, let made = ArtColour.downsample(full, maxPixels: 200) else { return artwork(for: track) }
+        let image = UIImage(cgImage: made)
+        if let data = image.jpegData(compressionQuality: 0.8) { try? data.write(to: small, options: .atomic) }
+        thumbnailCache.setObject(image, forKey: key)
+        return image
+    }
+
+    /// A cover changed or went away: drop it from memory (thumbnails notice by date).
+    private func forgetArtwork(_ id: UUID) {
+        artworkCache.removeObject(forKey: id.uuidString as NSString)
+        thumbnailCache.removeObject(forKey: id.uuidString as NSString)
     }
 
     var albums: [Album] {
@@ -231,7 +273,9 @@ final class MusicLibrary: ObservableObject {
 
     @MainActor
     private func scanOnce() async {
-        let found = scanAudioFiles()
+        // Walking the folders can take a while with thousands of files: keep it off the main thread.
+        let documents = self.documents
+        let found = await Task.detached(priority: .userInitiated) { Self.scanAudioFiles(in: documents) }.value
         let foundSet = Set(found)
 
         let missing = tracks.filter { !$0.isStream && !foundSet.contains($0.fileName) }
@@ -239,12 +283,19 @@ final class MusicLibrary: ObservableObject {
 
         let known = Set(tracks.map(\.fileName))
         var added: [Track] = []
+        var pending: [Track] = []
         for relativePath in found where !known.contains(relativePath) {
             let track = await makeTrack(relativePath: relativePath)
-            tracks.append(track)
+            pending.append(track)
             added.append(track)
+            // New songs appear in batches rather than one screen update per file.
+            if pending.count >= 50 {
+                tracks.append(contentsOf: pending)
+                pending.removeAll()
+            }
         }
-        save()
+        if !pending.isEmpty { tracks.append(contentsOf: pending) }
+        if !missing.isEmpty || !added.isEmpty { save() }
 
         // Tempo / key / energy for new songs, in the background.
         startAnalysis()
@@ -290,7 +341,7 @@ final class MusicLibrary: ObservableObject {
                    let j = tracks.firstIndex(where: { $0.id == id }) {
                     tracks[j].hasArtwork = true
                     tracks[j].artHue = nil
-                    artworkCache.removeObject(forKey: id.uuidString as NSString)
+                    forgetArtwork(id)
                 }
                 updated += 1
             }
@@ -360,7 +411,7 @@ final class MusicLibrary: ObservableObject {
               let jpeg = MetadataReader.thumbnail(from: data),
               (try? jpeg.write(to: artworkURL(id), options: .atomic)) != nil,
               let i = tracks.firstIndex(where: { $0.id == id }) else { return }
-        artworkCache.removeObject(forKey: id.uuidString as NSString)
+        forgetArtwork(id)
         tracks[i].hasArtwork = true
         tracks[i].artHue = nil
         save()
@@ -545,8 +596,12 @@ final class MusicLibrary: ObservableObject {
         return (artist.isEmpty ? nil : artist, title.isEmpty ? name : title)
     }
 
-    private func scanAudioFiles() -> [String] {
+    private static func scanAudioFiles(in documents: URL) -> [String] {
         let base = documents.resolvingSymlinksInPath().path
+        // The enumerator may hand back /var/... or /private/var/...: accept either without
+        // resolving every file (that's the slow part with big libraries).
+        let plain = documents.standardizedFileURL.path
+        let prefixes = Array(Set([base + "/", plain + "/", "/private" + plain + "/"]))
         guard let enumerator = FileManager.default.enumerator(
             at: documents,
             includingPropertiesForKeys: [.isRegularFileKey],
@@ -555,10 +610,15 @@ final class MusicLibrary: ObservableObject {
 
         var result: [String] = []
         while let url = enumerator.nextObject() as? URL {
-            guard Self.audioExtensions.contains(url.pathExtension.lowercased()) else { continue }
-            let path = url.resolvingSymlinksInPath().path
-            guard path.hasPrefix(base + "/") else { continue }
-            result.append(String(path.dropFirst(base.count + 1)))
+            guard audioExtensions.contains(url.pathExtension.lowercased()) else { continue }
+            var path = url.path
+            var prefix = prefixes.first { path.hasPrefix($0) }
+            if prefix == nil {
+                path = url.resolvingSymlinksInPath().path
+                prefix = path.hasPrefix(base + "/") ? base + "/" : nil
+            }
+            guard let prefix else { continue }
+            result.append(String(path.dropFirst(prefix.count)))
         }
         return result.sorted()
     }
@@ -590,7 +650,7 @@ final class MusicLibrary: ObservableObject {
     private func removeEntries(_ ids: Set<UUID>) {
         for id in ids {
             try? FileManager.default.removeItem(at: artworkURL(id))
-            artworkCache.removeObject(forKey: id.uuidString as NSString)
+            forgetArtwork(id)
         }
         tracks.removeAll { ids.contains($0.id) }
         for i in playlists.indices {
@@ -714,6 +774,9 @@ final class MusicLibrary: ObservableObject {
             try? data.write(to: artworkURL(id), options: .atomic)
         }
         artworkCache.removeAllObjects()
+        thumbnailCache.removeAllObjects()
+        try? FileManager.default.removeItem(at: thumbnailFolder)
+        try? FileManager.default.createDirectory(at: thumbnailFolder, withIntermediateDirectories: true)
         tracks = restored
         playlists = restoredPlaylists
         write(wait: true)

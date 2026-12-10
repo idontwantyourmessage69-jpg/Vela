@@ -30,11 +30,17 @@ struct ArtworkView: View {
         return track?.id == current.id
     }
 
+    /// Small fixed-size covers (lists, grids) use the cached thumbnail; big ones the full image.
+    private func coverImage(_ track: Track) -> UIImage? {
+        if let size, size <= 100 { return library.thumbnail(for: track) }
+        return library.artwork(for: track)
+    }
+
     var body: some View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if artMode == .cover, let track, let image = library.artwork(for: track) {
+                if artMode == .cover, let track, let image = coverImage(track) {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()

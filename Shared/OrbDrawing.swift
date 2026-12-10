@@ -136,12 +136,18 @@ struct OrbView: View {
     var body: some View {
         let party = stats.birthdayAge() != nil
         if animated {
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+            TimelineView(.animation(minimumInterval: frameInterval)) { timeline in
                 canvas(time: timeline.date.timeIntervalSinceReferenceDate * tempo, party: party)
             }
         } else {
             canvas(time: stillTime, party: party)
         }
+    }
+
+    /// Smooth while dancing or being petted; a calmer rate when idle, and slower still in Low Power Mode.
+    private var frameInterval: Double {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return 1.0 / 10 }
+        return playing || pettingSince != nil ? 1.0 / 30 : 1.0 / 15
     }
 
     private func canvas(time: Double, party: Bool) -> some View {

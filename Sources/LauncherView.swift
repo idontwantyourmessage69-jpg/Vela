@@ -99,6 +99,7 @@ private struct LauncherBackdrop: View {
     @EnvironmentObject private var library: MusicLibrary
     @AppStorage("visualizerStyle") private var visualizerStyle: VisualizerStyle = .sphere
     @State private var orbHue = 0.75
+    @ObservedObject private var power = PowerState.shared
 
     var body: some View {
         ZStack {
@@ -110,7 +111,7 @@ private struct LauncherBackdrop: View {
             case .plain:
                 EmptyView()
             case .orbGlow:
-                TimelineView(.animation(minimumInterval: 1.0 / 20)) { timeline in
+                TimelineView(.animation(minimumInterval: 1.0 / 20, paused: power.isLow)) { timeline in
                     let t = timeline.date.timeIntervalSinceReferenceDate
                     let breathe: Double = 0.5 + 0.5 * sin(t * 0.9)
                     let x: Double = 0.75 + 0.06 * sin(t * 0.31)

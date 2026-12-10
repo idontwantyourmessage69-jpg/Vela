@@ -426,7 +426,7 @@ struct SongSkyView: View {
     private var sky: some View {
         GeometryReader { geo in
             ZStack {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+                TimelineView(.animation(minimumInterval: PowerState.shared.isLow ? 1.0 / 15 : 1.0 / 30)) { timeline in
                     let cam = camera(at: timeline.date)
                     Canvas { context, size in
                         let painter = SkyPainter(map: map, camera: cam,

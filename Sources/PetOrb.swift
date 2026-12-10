@@ -8,7 +8,20 @@ import WidgetKit
 /// Looks the orb can wear, unlocked by listening.
 
 extension OrbStats {
+    private static var cached: (key: String, stats: OrbStats)?
+
+    /// The orb's stats. Many views ask on every redraw (the player updates twice a second), so the
+    /// result is kept until the history or library changes, or ten minutes pass (for sleep / mood).
     static func compute(history: ListeningHistory, library: MusicLibrary) -> OrbStats {
+        let events = history.events
+        let key = "\(events.count)|\(events.last?.id.uuidString ?? "")|\(library.tracks.count)|\(Int(Date().timeIntervalSince1970 / 600))"
+        if let cached, cached.key == key { return cached.stats }
+        let stats = computeFresh(history: history, library: library)
+        cached = (key, stats)
+        return stats
+    }
+
+    private static func computeFresh(history: ListeningHistory, library: MusicLibrary) -> OrbStats {
         var stats = OrbStats()
         let events = history.events
         let streaks = StatsReport.streaks(events)

@@ -19,6 +19,15 @@ final class AudioSpectrum {
     private let lock = NSLock()
     private var bands = [Float](repeating: 0, count: AudioSpectrum.bandCount)
     private var lastUpdate: CFAbsoluteTime = 0
+    /// When a visualizer (or beat haptics) last asked for bands. With nobody watching
+    /// (phone locked, Vela in the background, no visualizer on screen) the FFT is skipped.
+    private var lastRequested: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+
+    fileprivate var someoneWatching: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return CFAbsoluteTimeGetCurrent() - lastRequested < 1.5
+    }
     /// Slowly-decaying loudest band, used as automatic gain so quiet and loud tracks both fill the visual.
     private var peak: Float = 0.35
 
@@ -40,6 +49,7 @@ final class AudioSpectrum {
     func snapshot() -> [Float]? {
         lock.lock()
         defer { lock.unlock() }
+        lastRequested = CFAbsoluteTimeGetCurrent()
         guard CFAbsoluteTimeGetCurrent() - lastUpdate < 0.25 else { return nil }
         return bands
     }
@@ -300,7 +310,7 @@ final class AudioTapHandle {
         }
 
         // Only the newest song feeds the visualizer.
-        if owner.primary === self, let first = buffers.first, let data = first.mData {
+        if owner.primary === self, owner.someoneWatching, let first = buffers.first, let data = first.mData {
             let channels = max(1, Int(first.mNumberChannels))
             let available = Int(first.mDataByteSize) / MemoryLayout<Float>.size / channels
             owner.sampleRate = Float(sampleRate)

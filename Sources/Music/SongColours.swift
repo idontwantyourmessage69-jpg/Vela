@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -41,6 +42,18 @@ enum SongHues {
 
 /// Finds the main colour of a cover.
 enum ArtColour {
+    /// A small copy of a cover, decoded straight at 64 px (much lighter than loading the full image).
+    static func thumbnail(_ url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 64,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     /// 0–1, or -1 when the cover is mostly black, white or grey.
     static func hue(of image: UIImage) -> Double {
         guard let cg = image.cgImage else { return -1 }

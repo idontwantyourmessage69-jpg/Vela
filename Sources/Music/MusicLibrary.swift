@@ -150,7 +150,7 @@ final class MusicLibrary: ObservableObject {
     /// Works out the cover colour of songs that don't have one yet (once per cover).
     @MainActor
     func fillArtColours() async {
-        guard !fillingColours else { return }
+        guard !fillingColours, !PowerState.shared.isLow else { return }
         let todo = tracks.filter { $0.hasArtwork && $0.artHue == nil }.map(\.id)
         guard !todo.isEmpty else { return }
         fillingColours = true
@@ -158,9 +158,11 @@ final class MusicLibrary: ObservableObject {
         let found: [UUID: Double] = await Task.detached(priority: .utility) {
             var result: [UUID: Double] = [:]
             for id in todo {
-                let url = folder.appendingPathComponent("\(id.uuidString).jpg")
-                guard let image = UIImage(contentsOfFile: url.path) else { continue }
-                result[id] = ArtColour.hue(of: image)
+                autoreleasepool {
+                    let url = folder.appendingPathComponent("\(id.uuidString).jpg")
+                    guard let image = ArtColour.thumbnail(url) else { return }
+                    result[id] = ArtColour.hue(of: image)
+                }
             }
             return result
         }.value

@@ -800,7 +800,9 @@ struct AlbumDetailView: View {
 
 struct PlaylistsView: View {
     @EnvironmentObject private var library: MusicLibrary
+    @ObservedObject private var rules = RulePlaylistStore.shared
     @State private var creating = false
+    @State private var creatingSmart = false
     @State private var newName = ""
 
     var body: some View {
@@ -810,6 +812,13 @@ struct PlaylistsView: View {
                 creating = true
             } label: {
                 Label("New Playlist", systemImage: "plus.square.fill")
+                    .font(.headline)
+                    .foregroundStyle(Color.listenAccent)
+            }
+            Button {
+                creatingSmart = true
+            } label: {
+                Label("New Smart Playlist", systemImage: "wand.and.stars")
                     .font(.headline)
                     .foregroundStyle(Color.listenAccent)
             }
@@ -864,6 +873,16 @@ struct PlaylistsView: View {
                 }
             }
 
+            // Your own smart playlists (rules that keep them up to date).
+            ForEach(rules.playlists) { playlist in
+                NavigationLink {
+                    RulePlaylistView(playlistID: playlist.id)
+                } label: {
+                    RulePlaylistRow(playlist: playlist)
+                }
+            }
+            .onDelete { rules.delete(at: $0) }
+
             ForEach(library.playlists) { playlist in
                 NavigationLink {
                     PlaylistDetailView(playlistID: playlist.id)
@@ -899,6 +918,9 @@ struct PlaylistsView: View {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}
             Button("Create") { library.createPlaylist(named: newName) }
+        }
+        .sheet(isPresented: $creatingSmart) {
+            RulePlaylistEditor(playlist: RulePlaylist(), isNew: true)
         }
     }
 }

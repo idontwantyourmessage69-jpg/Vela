@@ -31,7 +31,7 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .look: return "Artwork, visualizer, theme, widget, albums per row"
-        case .sound: return "Speed, reverb, bass, equalizer, shuffle, crossfade"
+        case .sound: return "Speed, reverb, bass, haptics, equalizer, shuffle, crossfade"
         case .wisp: return "Pet orb, song colour, floating bubble, tag moods"
         case .notifications: return "Live Activity, Wisp Cup and recap reminders"
         case .library: return "Clean up, song details, tempo, backup, diagnostics"
@@ -46,7 +46,8 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
                     "Albums per Row", "Theme", "Colours Follow the Song", "App Colours"]
         case .sound:
             return ["Speed", "Slowed + Reverb", "Reverb", "Bass Boost", "Keep Original Pitch", "Reset to Original",
-                    "Equalizer", "Shuffle", "Smart Shuffle", "Volume Levelling", "Crossfade"]
+                    "Equalizer", "Shuffle", "Smart Shuffle", "Volume Levelling", "Crossfade",
+                    "Vibrate With the Music", "Haptics", "Haptic Visualizer", "Beat Haptics"]
         case .wisp:
             return ["Pet Orb on the Launcher", "Pet Orb in Now Playing", "Pet Orb Glows in the Song's Colour",
                     "Floating Pet Orb in Browse & Watch", "Pet Orb Tag Moods", "Wisp"]
@@ -213,8 +214,23 @@ private struct LookSettingsPage: View {
 // MARK: - Sound
 
 private struct SoundSettingsPage: View {
+    @EnvironmentObject private var player: PlayerController
+    @AppStorage(HapticMode.key) private var hapticModeRaw = HapticMode.saved.rawValue
+
     var body: some View {
         Form {
+            if BeatHaptics.isSupported {
+                Section {
+                    Picker("Vibrate With the Music", selection: Binding(get: { HapticMode(rawValue: hapticModeRaw) ?? .off }, set: { mode in
+                        hapticModeRaw = mode.rawValue
+                        player.setHapticMode(mode)
+                    })) {
+                        ForEach(HapticMode.allCases) { Text($0.label).tag($0) }
+                    }
+                } footer: {
+                    Text("Beat taps on each bass hit. Whole Song is a haptic visualizer: the phone buzzes along with the entire song, stronger when it's loud and crisper when it's bright. Only while Vela is on screen; Whole Song uses more battery.")
+                }
+            }
             Section {
                 NavigationLink {
                     ScrollView { SpeedSheet(embedded: true) }

@@ -36,8 +36,14 @@ final class PlayerController: ObservableObject {
     let beatHaptics = BeatHaptics()
 
     func setBeatHaptics(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: "beatHaptics")
-        beatHaptics.setEnabled(on, player: self)
+        setHapticMode(on ? .beat : .off)
+    }
+
+    /// Off, taps on the beat, or the haptic visualizer (the whole song).
+    func setHapticMode(_ mode: HapticMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: HapticMode.key)
+        UserDefaults.standard.set(mode != .off, forKey: "beatHaptics")
+        beatHaptics.setMode(mode, player: self)
     }
 
     var current: Track? {
@@ -189,7 +195,7 @@ final class PlayerController: ObservableObject {
         player.defaultRate = Float(speed)
         // Just after the first frame, so opening Vela isn't held up preparing the last song.
         DispatchQueue.main.async { [weak self] in self?.restoreSession() }
-        beatHaptics.setEnabled(UserDefaults.standard.bool(forKey: "beatHaptics"), player: self)
+        beatHaptics.setMode(HapticMode.saved, player: self)
     }
 
     deinit {

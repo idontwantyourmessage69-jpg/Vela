@@ -20,7 +20,7 @@ struct NowPlayingView: View {
     /// Swipeable pages (cover, lyrics, sound, up next); off brings back the single-screen layout.
     @AppStorage("nowPlayingPages") private var pagesOn = true
     @State private var page: NowPlayingPage = .cover
-    @AppStorage("beatHaptics") private var beatHaptics = false
+    @AppStorage(HapticMode.key) private var hapticModeRaw = HapticMode.saved.rawValue
     @AppStorage("orbEnabled") private var orbEnabled = true
     @AppStorage("orbNowPlaying") private var orbNowPlaying = true
     private var showNowPlayingOrb: Bool { orbEnabled && orbNowPlaying }
@@ -271,17 +271,24 @@ struct NowPlayingView: View {
                     .frame(width: 44, height: 44)
                 sleepButton
                 if BeatHaptics.isSupported {
-                    Button {
-                        beatHaptics.toggle()
-                        player.setBeatHaptics(beatHaptics)
-                        Haptics.tap()
+                    let mode = HapticMode(rawValue: hapticModeRaw) ?? HapticMode.saved
+                    Menu {
+                        Picker("Vibrate With the Music", selection: Binding(get: { mode }, set: { newMode in
+                            hapticModeRaw = newMode.rawValue
+                            player.setHapticMode(newMode)
+                        })) {
+                            ForEach(HapticMode.allCases) { item in
+                                Label(item.label, systemImage: item.symbol).tag(item)
+                            }
+                        }
+                        Text("Whole Song vibrates along with the entire song (louder and brighter parts feel stronger). It uses more battery than Beat.")
                     } label: {
-                        Image(systemName: beatHaptics ? "iphone.radiowaves.left.and.right" : "iphone")
+                        Image(systemName: mode.symbol)
                             .font(.title3)
-                            .foregroundStyle(beatHaptics ? Color.listenAccent : Color.secondary)
+                            .foregroundStyle(mode == .off ? Color.secondary : Color.listenAccent)
                             .frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel(beatHaptics ? "Turn off beat haptics" : "Turn on beat haptics")
+                    .accessibilityLabel("Vibrate with the music: \(mode.label)")
                 }
                 Spacer()
                 if !pagesOn {

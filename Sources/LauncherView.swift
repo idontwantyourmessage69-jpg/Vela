@@ -2,6 +2,9 @@ import SwiftUI
 
 struct LauncherView: View {
     let onPick: (AppMode) -> Void
+    /// Search results and shortcuts that open somewhere specific.
+    var onAction: (LauncherAction) -> Void = { _ in }
+    @State private var showSearch = false
     @ObservedObject private var mood = MoodLive.shared
     @AppStorage("moodTheme") private var moodOn = false
     @AppStorage("orbEnabled") private var orbEnabled = true
@@ -42,6 +45,8 @@ struct LauncherView: View {
                 .animation(.spring(response: 0.4, dampingFraction: 0.8), value: orbEnabled)
                 .padding(.bottom, 8)
 
+                LauncherSearchBar { showSearch = true }
+
                 ExpiryBanner()
 
                 ForEach(modes) { mode in
@@ -80,6 +85,7 @@ struct LauncherView: View {
             .padding(.bottom, 12)
         }
         .sheet(isPresented: $showSettings) { LauncherSettingsView() }
+        .sheet(isPresented: $showSearch) { GlobalSearchView(onAction: onAction) }
     }
 
     /// Shown at the bottom so you can tell which build is installed.
@@ -182,6 +188,33 @@ private struct ModeCard: View {
             .shadow(color: colors[0].opacity(0.35), radius: 18, y: 8)
         }
         .buttonStyle(PressableStyle())
+    }
+}
+
+/// The launcher's search box (opens the search sheet).
+struct LauncherSearchBar: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                Text("Search songs, playlists, tags, sites")
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(Color.white.opacity(0.08), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Search")
     }
 }
 

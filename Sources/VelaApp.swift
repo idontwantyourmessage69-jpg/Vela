@@ -71,13 +71,22 @@ struct RootView: View {
         ZStack {
             switch mode {
             case .none:
-                LauncherView { picked in
+                LauncherView(onPick: { picked in
                     switch picked {
                     case .video: openWatch(nil)
                     case .browse: openBrowse()
                     case .music: switchTo(.music)
                     }
-                }
+                }, onAction: { action in
+                    switch action {
+                    case .listen: switchTo(.music)
+                    case .watch(let url): openWatch(url)
+                    case .browse(let input):
+                        openBrowse()
+                        // Just after the fresh tab is made.
+                        DispatchQueue.main.async { browseModel?.go(input) }
+                    }
+                })
                 .transition(.opacity)
             case .video?:
                 if let watchModel {

@@ -128,12 +128,18 @@ struct ArtistDetailView: View {
                             .font(.subheadline)
                             .foregroundStyle(Color.listenAccent)
                     }
+                    ArtistColourStrip(tracks: tracks)
+                        .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
+                .listRowBackground(ArtistGlow(tracks: tracks))
                 .listRowSeparator(.hidden)
 
                 PlayShuffleHeader(tracks: tracks)
+
+                ArtistHighlights(tracks: tracks, events: events)
+                    .listRowSeparator(.hidden)
 
                 if !albums.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {

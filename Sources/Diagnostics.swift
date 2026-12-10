@@ -352,6 +352,7 @@ struct DiagnosticsView: View {
             } else {
                 HStack { Text("Measuring…"); Spacer(); ProgressView() }
             }
+            NavigationLink("Full Storage Breakdown") { StorageView() }
         } header: {
             Text("Storage")
         } footer: {

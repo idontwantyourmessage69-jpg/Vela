@@ -783,6 +783,13 @@ final class MusicLibrary: ObservableObject {
         await refresh()
     }
 
+    /// Empties the list-cover cache (it fills again as you scroll).
+    func clearThumbnails() {
+        thumbnailCache.removeAllObjects()
+        try? FileManager.default.removeItem(at: thumbnailFolder)
+        try? FileManager.default.createDirectory(at: thumbnailFolder, withIntermediateDirectories: true)
+    }
+
     /// Deletes cover art left behind by songs that are gone. Returns the bytes freed.
     @discardableResult
     func removeUnusedArtwork() -> Int64 {

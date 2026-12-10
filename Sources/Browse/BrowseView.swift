@@ -206,7 +206,8 @@ struct WebBrowseView: View {
         .foregroundStyle(.white)
         .accessibilityLabel("Tabs, \(model.tabs.count) open")
         .contextMenu {
-            Button { model.newTab() } label: { Label("New Tab", systemImage: "plus.square.on.square") }
+            Button { model.newTab(private: false) } label: { Label("New Tab", systemImage: "plus.square.on.square") }
+            Button { model.newTab(private: true) } label: { Label("New Private Tab", systemImage: "eye.slash") }
             if let id = model.currentID {
                 Button(role: .destructive) { model.close(id) } label: { Label("Close This Tab", systemImage: "xmark.square") }
             }
@@ -215,7 +216,8 @@ struct WebBrowseView: View {
 
     private var menu: some View {
         Menu {
-            Button { model.newTab() } label: { Label("New Tab", systemImage: "plus.square.on.square") }
+            Button { model.newTab(private: false) } label: { Label("New Tab", systemImage: "plus.square.on.square") }
+            Button { model.newTab(private: true) } label: { Label("New Private Tab", systemImage: "eye.slash") }
             Button { model.goStart() } label: { Label("Start Page", systemImage: "house") }
             if !model.showStart {
                 Button { model.toggleBookmark() } label: {
@@ -345,7 +347,9 @@ struct TabSwitcherView: View {
     private var headerTitle: String {
         let count = model.tabs.count
         let tabs = count == 1 ? "1 Tab" : "\(count) Tabs"
-        return model.isPrivate ? "Private · " + tabs : tabs
+        let privateCount = model.tabs.filter(\.isPrivate).count
+        if privateCount == 0 { return tabs }
+        return privateCount == count ? "Private · " + tabs : "\(tabs) · \(privateCount) Private"
     }
 
     private var footer: some View {
@@ -372,7 +376,21 @@ struct TabSwitcherView: View {
                     .background(Circle().fill(Color.browseAccent))
                     .foregroundStyle(.black)
             }
-            .accessibilityLabel("New tab")
+            .contextMenu {
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                        model.newTab(private: false)
+                        model.showSwitcher = false
+                    }
+                } label: { Label("New Tab", systemImage: "plus.square.on.square") }
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                        model.newTab(private: true)
+                        model.showSwitcher = false
+                    }
+                } label: { Label("New Private Tab", systemImage: "eye.slash") }
+            }
+            .accessibilityLabel("New tab. Hold for a private or normal tab.")
             Spacer()
             Button("Done") {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { model.showSwitcher = false }
@@ -394,6 +412,12 @@ struct TabSwitcherView: View {
         let fade = isLifted ? max(0.2, 1 + Double(min(0, lift)) / 500) : 1
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
+                if tab.isPrivate {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.caption)
+                        .foregroundStyle(.purple)
+                        .accessibilityLabel("Private")
+                }
                 SiteTile(title: tab.title, url: tab.webView.url ?? URL(string: "about:blank")!, size: 22, showsTitle: false)
                 Text(tab.title)
                     .font(.subheadline.weight(.semibold))
@@ -406,7 +430,8 @@ struct TabSwitcherView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .strokeBorder(tab.id == model.currentID ? Color.browseAccent : Color.white.opacity(0.12),
+                        .strokeBorder(tab.id == model.currentID ? (tab.isPrivate ? Color.purple : Color.browseAccent)
+                                      : (tab.isPrivate ? Color.purple.opacity(0.45) : Color.white.opacity(0.12)),
                                       lineWidth: tab.id == model.currentID ? 2.5 : 1)
                 )
                 .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
@@ -517,7 +542,7 @@ struct BrowseStartPage: View {
                     Image(systemName: model.isPrivate ? "eye.slash.fill" : "lock.shield.fill")
                         .foregroundStyle(model.isPrivate ? Color.purple : Color.browseAccent)
                     Text(model.isPrivate
-                         ? "Private browsing: nothing is saved when you leave."
+                         ? "Private tab: no history, and its cookies vanish when you close the last private tab."
                          : (model.rulesActive ? "Ads and trackers are blocked." : "Getting the blocker ready…"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -630,7 +655,7 @@ struct BrowseSettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Private Browsing", isOn: $privateBrowsing)
+                    Toggle("New Tabs Are Private", isOn: $privateBrowsing)
                         .onChange(of: privateBrowsing) { on in model.setPrivate(on) }
                     Picker("Search Engine", selection: $engine) {
                         ForEach(SearchEngine.allCases) { Text($0.label).tag($0) }
@@ -638,7 +663,7 @@ struct BrowseSettingsView: View {
                     Toggle("Dark Mode for Every Site", isOn: $darkMode)
                         .onChange(of: darkMode) { on in model.setDarkMode(on) }
                 } footer: {
-                    Text("Private browsing keeps nothing: no history, cookies or sign-ins. Either way, Browse starts with fresh tabs every time you open it. Dark mode darkens sites that only come in white; switch it off for one site from the \u{2022}\u{2022}\u{2022} menu.")
+                    Text("Private tabs (purple) keep no history, and their cookies and sign-ins are wiped when you close the last one; normal tabs remember sign-ins. Open either kind from the \u{2022}\u{2022}\u{2022} menu or by holding the tabs or + button. Browse starts with fresh tabs every time you open it. Dark mode darkens sites that only come in white; switch it off for one site from the \u{2022}\u{2022}\u{2022} menu.")
                 }
 
                 blockingSection

@@ -52,13 +52,16 @@ enum SearchEngine: String, CaseIterable, Identifiable {
 final class BrowseTab: Identifiable {
     let id = UUID()
     let webView: WKWebView
+    /// Private tabs keep no history, and their cookies and sign-ins vanish once the last one closes.
+    let isPrivate: Bool
     /// Showing the start page (favourites) instead of a website.
     var showStart = true
     /// Picture of the page for the tab switcher.
     var snapshot: UIImage?
 
-    init(webView: WKWebView) {
+    init(webView: WKWebView, isPrivate: Bool) {
         self.webView = webView
+        self.isPrivate = isPrivate
     }
 
     var title: String {
@@ -107,12 +110,16 @@ final class BrowseModel: NSObject, ObservableObject {
 
     /// Shared by every tab, so rules and scripts apply everywhere.
     private let content = WKUserContentController()
-    private var dataStore: WKWebsiteDataStore = .nonPersistent()
+    /// Shared by the private tabs that are open; dropped (so wiped) when the last one closes.
+    private var privateStore: WKWebsiteDataStore?
     private var rules: WKContentRuleList?
     private var bindings = Set<AnyCancellable>()
     private static let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
-    var isPrivate: Bool { UserDefaults.standard.object(forKey: "browsePrivate") as? Bool ?? true }
+    /// Whether new tabs start private (Browse Settings).
+    var privateByDefault: Bool { UserDefaults.standard.object(forKey: "browsePrivate") as? Bool ?? true }
+    /// Whether the tab on screen is private.
+    var isPrivate: Bool { current?.isPrivate ?? privateByDefault }
 
     override init() {
         super.init()
@@ -147,15 +154,16 @@ final class BrowseModel: NSObject, ObservableObject {
     func reset() {
         for tab in tabs { tab.webView.stopLoading() }
         tabs = []
-        if isPrivate { dataStore = .nonPersistent() } else { dataStore = .default() }
+        privateStore = nil
         zapping = false
         showSwitcher = false
         newTab()
     }
 
     @discardableResult
-    func newTab(_ url: URL? = nil) -> BrowseTab {
-        let tab = BrowseTab(webView: makeWebView())
+    func newTab(_ url: URL? = nil, private wantsPrivate: Bool? = nil) -> BrowseTab {
+        let isPrivate = wantsPrivate ?? privateByDefault
+        let tab = BrowseTab(webView: makeWebView(private: isPrivate), isPrivate: isPrivate)
         tabs.append(tab)
         select(tab.id)
         if let url { open(url) }
@@ -172,8 +180,14 @@ final class BrowseModel: NSObject, ObservableObject {
 
     func close(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let wasPrivate = tabs[index].isPrivate
         tabs[index].webView.stopLoading()
         tabs.remove(at: index)
+        if wasPrivate, !tabs.contains(where: \.isPrivate) {
+            // Last private tab gone: its cookies, sign-ins and cache go with it.
+            privateStore = nil
+            flash("Private browsing data wiped")
+        }
         if tabs.isEmpty {
             newTab()
         } else if currentID == id {
@@ -184,6 +198,7 @@ final class BrowseModel: NSObject, ObservableObject {
     func closeAll() {
         for tab in tabs { tab.webView.stopLoading() }
         tabs = []
+        privateStore = nil
         newTab()
     }
 
@@ -222,11 +237,17 @@ final class BrowseModel: NSObject, ObservableObject {
 
     // MARK: Web views
 
-    private func makeWebView() -> WKWebView {
+    private func makeWebView(private isPrivate: Bool) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
-        config.websiteDataStore = dataStore
+        if isPrivate {
+            let store = privateStore ?? .nonPersistent()
+            privateStore = store
+            config.websiteDataStore = store
+        } else {
+            config.websiteDataStore = .default()
+        }
         config.userContentController = content
         config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
         let view = WKWebView(frame: .zero, configuration: config)
@@ -394,11 +415,10 @@ final class BrowseModel: NSObject, ObservableObject {
         flash(desktopSite ? "Desktop site" : "Mobile site")
     }
 
-    /// Private browsing on or off (Browse Settings). Starts fresh either way.
+    /// Whether new tabs start private (Browse Settings). Open tabs stay as they are.
     func setPrivate(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: "browsePrivate")
-        reset()
-        flash(on ? "Private browsing on" : "Private browsing off")
+        flash(on ? "New tabs will be private" : "New tabs will be normal")
     }
 
     // MARK: Tap to hide
@@ -506,7 +526,8 @@ final class BrowseModel: NSObject, ObservableObject {
     }
 
     fileprivate func record(_ view: WKWebView) {
-        guard !isPrivate, let url = view.url, ["http", "https"].contains(url.scheme ?? "") else { return }
+        let tabIsPrivate = tabs.first { $0.webView === view }?.isPrivate ?? true
+        guard !tabIsPrivate, let url = view.url, ["http", "https"].contains(url.scheme ?? "") else { return }
         let visit = WebVisit(title: view.title ?? url.host ?? "", url: url, date: Date())
         if history.first?.url == url {
             history[0] = visit
@@ -605,7 +626,9 @@ extension BrowseModel: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url {
-            newTab(url)
+            // A link from a private tab stays private.
+            let fromPrivate = tabs.first { $0.webView === webView }?.isPrivate
+            newTab(url, private: fromPrivate)
             flash("Opened in a new tab")
         }
         return nil

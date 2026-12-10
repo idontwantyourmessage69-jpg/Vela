@@ -473,6 +473,11 @@ struct TrackListScreen<Header: View>: View {
                     Button { player.addToQueue(chosen); finish() } label: {
                         Label("Add to Queue", systemImage: "text.append")
                     }
+                    Divider()
+                    SongColourMenu(tracks: chosen)
+                    Button { selection = Set(tracks.indices).subtracting(selection) } label: {
+                        Label("Invert Selection", systemImage: "arrow.left.arrow.right")
+                    }
                     if let playlistID {
                         Divider()
                         Button { library.moveToEdge(playlistID, offsets: offsets, top: true); finish() } label: {

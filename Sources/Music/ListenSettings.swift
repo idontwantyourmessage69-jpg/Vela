@@ -55,7 +55,7 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
             return ["Live Activity on Lock Screen", "Wisp Cup Reminder on Fridays", "Monthly Recap Reminder",
                     "Refresh Reminder", "SideStore"]
         case .library:
-            return ["Wi-Fi Transfer", "Computer", "Clean Up Library", "Duplicates", "Fill In Details Automatically", "Fill In Missing Details Now",
+            return ["Wi-Fi Transfer", "Computer", "Vela Files", "File Manager", "Zip", "Unzip", "Folders", "Clean Up Library", "Duplicates", "Fill In Details Automatically", "Fill In Missing Details Now",
                     "Work Out Tempo and Key", "Backup and Restore", "Diagnostics and Storage", "Crash Log",
                     "Copy Report", "Sources", "Lyrics"]
         }
@@ -335,8 +335,13 @@ private struct LibrarySettingsPage: View {
                 } label: {
                     Label("Wi-Fi Transfer", systemImage: "wifi")
                 }
+                NavigationLink {
+                    VelaFilesView(inSheet: false)
+                } label: {
+                    Label("Vela Files", systemImage: "folder.badge.gearshape")
+                }
             } footer: {
-                Text("Send songs from a computer on the same Wi-Fi through its web browser, or download them back.")
+                Text("Wi-Fi Transfer sends songs from a computer on the same Wi-Fi through its web browser. Vela Files browses Vela's folder: make folders, rename, share, delete, zip and unzip.")
             }
 
             Section {

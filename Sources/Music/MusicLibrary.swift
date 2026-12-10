@@ -98,6 +98,28 @@ final class MusicLibrary: ObservableObject {
         tracks.filter(\.isLiked).sorted { ($0.likedAt ?? .distantPast) > ($1.likedAt ?? .distantPast) }
     }
 
+    // MARK: - Files moved in Vela's file manager
+
+    /// A file or folder inside Documents was renamed: point its songs at the new path, so they keep
+    /// their likes, tags, colours and play history instead of being re-added as new songs.
+    @MainActor func pathRenamed(from old: String, to new: String) {
+        var copy = tracks
+        var changed = false
+        for i in copy.indices {
+            let name = copy[i].fileName
+            if name == old {
+                copy[i].fileName = new
+                changed = true
+            } else if name.hasPrefix(old + "/") {
+                copy[i].fileName = new + name.dropFirst(old.count)
+                changed = true
+            }
+        }
+        guard changed else { return }
+        tracks = copy
+        save()
+    }
+
     // MARK: - Editing and likes
 
     func update(_ ids: Set<UUID>, with edits: TrackEdits) {

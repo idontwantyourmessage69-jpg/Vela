@@ -359,6 +359,7 @@ struct SongsView: View {
     @State private var sort: SongSort = .title
     @State private var importing = false
     @State private var showTransfer = false
+    @State private var showFiles = false
     @State private var expandedAlbums = Set<String>()
     @State private var tempoRange: TempoRange = .any
     @State private var tagFilter: String?
@@ -443,12 +444,16 @@ struct SongsView: View {
                     Button { showTransfer = true } label: {
                         Label("Wi-Fi Transfer from a Computer", systemImage: "wifi")
                     }
+                    Button { showFiles = true } label: {
+                        Label("Vela Files", systemImage: "folder.badge.gearshape")
+                    }
                 } label: {
                     Image(systemName: "plus")
                 }
             }
         }
         .sheet(isPresented: $showTransfer) { WifiTransferView() }
+        .sheet(isPresented: $showFiles) { VelaFilesView() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             Task { await library.importFiles(urls) }

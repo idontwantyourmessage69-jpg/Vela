@@ -224,7 +224,7 @@ private struct SoundSettingsPage: View {
                     Label("Speed, Reverb and Bass", systemImage: "speedometer")
                 }
             } footer: {
-                Text("Also in Now Playing, on the Sound page.")
+                Text("Also from the speed button at the top of Now Playing.")
             }
             PlaybackSettingsSection()
         }

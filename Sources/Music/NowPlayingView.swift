@@ -144,23 +144,6 @@ struct NowPlayingView: View {
                     LyricsView(track: track)
                 }
                 .tag(NowPlayingPage.lyrics)
-                ScrollView(showsIndicators: false) {
-                    SpeedSheet(embedded: true)
-                    Button {
-                        Haptics.tap()
-                        showEqualizer = true
-                    } label: {
-                        Label("Equalizer", systemImage: "slider.vertical.3")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(Color.white.opacity(0.12)))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
-                }
-                .tag(NowPlayingPage.sound)
                 QueueList()
                     .tag(NowPlayingPage.queue)
             }
@@ -196,12 +179,8 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func coverArea(for track: Track) -> some View {
         if artMode == .visualizer {
-            // Tap to switch between the ring and the sphere.
+            // The shape is chosen in Settings › Look (tapping no longer switches it).
             LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id))
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    visualizerStyle = visualizerStyle == .ring ? .sphere : .ring
-                }
                 .padding(.vertical, 8)
         } else {
             ArtworkView(track: track, corner: 14)
@@ -228,12 +207,8 @@ struct NowPlayingView: View {
                         LyricsView(track: track)
                     }
                 } else if artMode == .visualizer {
-                    // Tap to switch between the ring and the sphere.
+                    // The shape is chosen in Settings › Look (tapping no longer switches it).
                     LiveVisualizer(style: visualizerStyle, seed: ArtSeed.of(track.id))
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            visualizerStyle = visualizerStyle == .ring ? .sphere : .ring
-                        }
                         .padding(.vertical, 8)
                 } else {
                     ArtworkView(track: track, corner: 14)
@@ -369,11 +344,7 @@ struct NowPlayingView: View {
             Spacer()
             Button {
                 Haptics.tap()
-                if pagesOn {
-                    withAnimation(.easeInOut(duration: 0.25)) { page = .sound }
-                } else {
-                    showSpeed = true
-                }
+                showSpeed = true
             } label: {
                 if abs(player.speed - 1) < 0.001 && player.reverb < 0.005 && player.bassBoost == 0 {
                     Image(systemName: "speedometer")
@@ -650,13 +621,12 @@ struct QueueList: View {
 
 /// The swipeable pages of Now Playing.
 enum NowPlayingPage: Int, CaseIterable, Identifiable {
-    case cover, lyrics, sound, queue
+    case cover, lyrics, queue
     var id: Int { rawValue }
     var title: String {
         switch self {
         case .cover: return "Cover"
         case .lyrics: return "Lyrics"
-        case .sound: return "Sound"
         case .queue: return "Up Next"
         }
     }

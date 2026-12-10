@@ -360,6 +360,7 @@ struct SongsView: View {
     @State private var importing = false
     @State private var showTransfer = false
     @State private var showFiles = false
+    @State private var showDeck = false
     @State private var expandedAlbums = Set<String>()
     @State private var tempoRange: TempoRange = .any
     @State private var tagFilter: String?
@@ -447,6 +448,10 @@ struct SongsView: View {
                     Button { showFiles = true } label: {
                         Label("Vela Files", systemImage: "folder.badge.gearshape")
                     }
+                    Divider()
+                    Button { showDeck = true } label: {
+                        Label("DJ Deck (Mix Two Songs)", systemImage: "dial.medium")
+                    }
                 } label: {
                     Image(systemName: "plus")
                 }
@@ -454,6 +459,7 @@ struct SongsView: View {
         }
         .sheet(isPresented: $showTransfer) { WifiTransferView() }
         .sheet(isPresented: $showFiles) { VelaFilesView() }
+        .fullScreenCover(isPresented: $showDeck) { DJDeckView() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             Task { await library.importFiles(urls) }

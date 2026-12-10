@@ -17,6 +17,7 @@ struct NowPlayingView: View {
     @State private var showShuffleSettings = false
     @State private var tagTarget: TrackSelection?
     @State private var showSpeed = false
+    @State private var showDeck = false
     /// Swipeable pages (cover, lyrics, sound, up next); off brings back the single-screen layout.
     @AppStorage("nowPlayingPages") private var pagesOn = true
     @State private var page: NowPlayingPage = .cover
@@ -370,6 +371,9 @@ struct NowPlayingView: View {
             .padding(.trailing, 6)
             .accessibilityLabel("Playback speed")
             .sheet(isPresented: $showSpeed) { SpeedSheet() }
+            .fullScreenCover(isPresented: $showDeck) {
+                DJDeckView(startWith: player.current.flatMap { $0.isStream ? nil : $0 }, startAt: player.currentTime)
+            }
             Menu {
                 Button { addTarget = TrackSelection(tracks: [track]) } label: {
                     Label("Add to Playlist…", systemImage: "music.note.list")
@@ -392,6 +396,11 @@ struct NowPlayingView: View {
                 }
                 Button { showShuffleSettings = true } label: {
                     Label("Shuffle Settings…", systemImage: "shuffle")
+                }
+                if !track.isStream {
+                    Button { showDeck = true } label: {
+                        Label("Mix with Another Song (DJ Deck)…", systemImage: "dial.medium")
+                    }
                 }
                 Picker("Artwork", selection: $artMode) {
                     ForEach(ArtMode.allCases) { Text($0.label).tag($0) }

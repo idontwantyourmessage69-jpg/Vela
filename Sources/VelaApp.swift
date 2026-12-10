@@ -9,6 +9,7 @@ struct VelaApp: App {
     @StateObject private var history: ListeningHistory
 
     init() {
+        CrashLog.start()
         // Shared with the widget buttons (see AppServices), so both drive the same player.
         _library = StateObject(wrappedValue: AppServices.library)
         _history = StateObject(wrappedValue: AppServices.history)
@@ -30,6 +31,7 @@ struct VelaApp: App {
                     // Remember the queue and position whenever Vela leaves the screen.
                     // Coming back cancels the tidy-up; leaving with nothing playing starts it.
                     LiveActivityBridge.appLeftScreen(isPlaying: player.isPlaying || phase == .active)
+                    CrashLog.setRunning(phase == .active)
                     if phase != .active {
                         player.saveSession()
                         library.flush()

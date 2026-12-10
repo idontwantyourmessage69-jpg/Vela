@@ -551,6 +551,7 @@ final class BrowseModel: NSObject, ObservableObject {
 
 extension BrowseModel: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Diagnostics.log("A Browse page stopped (iOS closed its process) and was reloaded", area: "Browse")
         webView.reload()
     }
 

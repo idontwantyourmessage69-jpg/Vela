@@ -1,3 +1,4 @@
+import Darwin
 import SwiftUI
 import WebKit
 
@@ -50,6 +51,113 @@ enum Diagnostics {
         let list = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
         cache = list
         return list
+    }
+}
+
+// MARK: - Crashes
+
+/// Notices crashes and unexpected closes, and puts them in the Diagnostics log on the next launch.
+///
+/// A crash writes a short note (what went wrong and where) to a file as Vela goes down; a close
+/// while Vela was on screen with no note (frozen and killed, or out of memory) is spotted from a
+/// "running" flag that is only cleared when Vela leaves the screen normally.
+enum CrashLog {
+    private static let runningKey = "crashLogRunning"
+    private static var fd: Int32 = -1
+
+    private static let file: URL = {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Vela", isDirectory: true)
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        return support.appendingPathComponent("crash.txt")
+    }()
+
+    /// Call once at launch.
+    static func start() {
+        reportLastRun()
+        // Opened now, because a crashing app can't safely open files.
+        fd = open(file.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        NSSetUncaughtExceptionHandler { exception in
+            CrashLog.write("Crash: \(exception.name.rawValue): \(exception.reason ?? "")\n"
+                           + exception.callStackSymbols.prefix(14).joined(separator: "\n"))
+        }
+        for sig in [SIGABRT, SIGILL, SIGSEGV, SIGBUS, SIGTRAP, SIGFPE] {
+            signal(sig) { number in
+                CrashLog.write("Crash: \(CrashLog.signalName(number))\n"
+                               + Thread.callStackSymbols.prefix(14).joined(separator: "\n"))
+                signal(number, SIG_DFL)
+                raise(number)
+            }
+        }
+        setRunning(true)
+    }
+
+    /// On screen (true) or left the screen normally (false).
+    static func setRunning(_ running: Bool) {
+        UserDefaults.standard.set(running ? version : nil, forKey: runningKey)
+    }
+
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
+
+    private static func write(_ text: String) {
+        guard fd >= 0 else { return }
+        let line = "v\(version)\n\(text)\n"
+        _ = line.withCString { Darwin.write(fd, $0, strlen($0)) }
+    }
+
+    fileprivate static func signalName(_ number: Int32) -> String {
+        switch number {
+        case SIGABRT: return "abort (SIGABRT)"
+        case SIGILL: return "illegal instruction (SIGILL), often a Swift error such as an index out of range"
+        case SIGSEGV: return "bad memory access (SIGSEGV)"
+        case SIGBUS: return "bad memory access (SIGBUS)"
+        case SIGTRAP: return "Swift runtime error (SIGTRAP), e.g. unwrapping nil or an index out of range"
+        case SIGFPE: return "arithmetic error (SIGFPE)"
+        default: return "signal \(number)"
+        }
+    }
+
+    private static func reportLastRun() {
+        let fm = FileManager.default
+        if let text = try? String(contentsOf: file, encoding: .utf8),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Diagnostics.log(String(text.prefix(4000)).trimmingCharacters(in: .whitespacesAndNewlines), area: "Crash")
+            try? fm.removeItem(at: file)
+        } else if let lastVersion = UserDefaults.standard.string(forKey: runningKey) {
+            Diagnostics.log("Vela closed unexpectedly while on screen (v\(lastVersion)). It may have frozen, or iOS closed it for using too much memory.", area: "Crash")
+        }
+    }
+
+    /// Everything useful for a bug report, ready to paste into a message.
+    static func report(library: MusicLibrary, history: ListeningHistory) -> String {
+        let device = UIDevice.current
+        var machine = utsname()
+        uname(&machine)
+        let model = withUnsafeBytes(of: &machine.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let free = (try? URL(fileURLWithPath: NSHomeDirectory())
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
+        let defaults = UserDefaults.standard
+        var lines = [
+            "Vela \(version)",
+            "\(device.systemName) \(device.systemVersion) on \(model)",
+            "Free space: \(StorageUsage.text(free))",
+            "Low Power: \(ProcessInfo.processInfo.isLowPowerModeEnabled ? "on" : "off"), battery \(device.batteryLevel < 0 ? "?" : "\(Int(device.batteryLevel * 100))%")",
+            "Songs: \(library.tracks.count), playlists: \(library.playlists.count), plays: \(history.events.count)",
+            "Speed \(defaults.object(forKey: "playbackSpeed") as? Double ?? 1), reverb \(defaults.double(forKey: "playbackReverb")), bass \(defaults.integer(forKey: "bassBoost")), crossfade \(defaults.integer(forKey: "crossfadeSeconds"))s",
+            "",
+            "Recent problems (newest first):",
+        ]
+        let entries = Diagnostics.entries()
+        if entries.isEmpty { lines.append("none") }
+        for entry in entries.prefix(40) {
+            lines.append("[\(entry.date.formatted(date: .numeric, time: .standard))] \(entry.area): \(entry.message)")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -118,6 +226,7 @@ struct DiagnosticsView: View {
     @State private var problems: [Diagnostics.Entry] = []
     @State private var confirm: Confirm?
     @State private var note: String?
+    @State private var reportCopied = false
 
     private enum Confirm: String, Identifiable {
         case lyrics, streams, web, backups
@@ -377,12 +486,23 @@ struct DiagnosticsView: View {
 
     private var problemsSection: some View {
         Section {
+            Button {
+                UIPasteboard.general.string = CrashLog.report(library: library, history: history)
+                Haptics.tap()
+                reportCopied = true
+            } label: {
+                Label(reportCopied ? "Copied: paste it into a message" : "Copy Report",
+                      systemImage: reportCopied ? "checkmark" : "doc.on.doc")
+            }
             if problems.isEmpty {
                 Text("Nothing has gone wrong lately.").foregroundStyle(.secondary)
             } else {
                 ForEach(problems.prefix(30)) { entry in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.message).font(.subheadline)
+                        Text(entry.message)
+                            .font(entry.area == "Crash" ? .caption.monospaced() : .subheadline)
+                            .lineLimit(entry.area == "Crash" ? 8 : nil)
+                            .textSelection(.enabled)
                         Text("\(entry.area) · \(entry.date.formatted(date: .abbreviated, time: .shortened))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -395,6 +515,8 @@ struct DiagnosticsView: View {
             }
         } header: {
             Text("Recent problems")
+        } footer: {
+            Text("Crashes and unexpected closes are noted here the next time Vela opens. Copy Report puts your version, phone, settings and these problems on the clipboard, without your songs or browsing (a problem note may name a song that failed to play).")
         }
     }
 

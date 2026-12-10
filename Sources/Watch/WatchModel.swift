@@ -397,6 +397,7 @@ final class WatchModel: NSObject, ObservableObject {
 extension WatchModel: WKNavigationDelegate {
     /// iOS can kill a page's process while the app is in the background; reload instead of showing a dead page.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Diagnostics.log("The Watch page stopped (iOS closed its process) and was reloaded", area: "Watch")
         webView.reload()
     }
 

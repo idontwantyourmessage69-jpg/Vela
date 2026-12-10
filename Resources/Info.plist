@@ -66,6 +66,8 @@
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Vela uses your Wi-Fi network for Wi-Fi Transfer, so a computer on the same network can send songs to Vela.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Vela uses Face ID to unlock the sections you've chosen to lock.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

@@ -34,7 +34,7 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
         case .sound: return "Speed, reverb, bass, haptics, equalizer, shuffle, crossfade"
         case .wisp: return "Pet orb, song colour, floating bubble, tag moods"
         case .notifications: return "Live Activity, Wisp Cup and recap reminders"
-        case .library: return "Clean up, song details, tempo, backup, diagnostics"
+        case .library: return "Wi-Fi transfer, clean up, details, tempo, backup"
         }
     }
 
@@ -55,7 +55,7 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
             return ["Live Activity on Lock Screen", "Wisp Cup Reminder on Fridays", "Monthly Recap Reminder",
                     "Refresh Reminder", "SideStore"]
         case .library:
-            return ["Clean Up Library", "Duplicates", "Fill In Details Automatically", "Fill In Missing Details Now",
+            return ["Wi-Fi Transfer", "Computer", "Clean Up Library", "Duplicates", "Fill In Details Automatically", "Fill In Missing Details Now",
                     "Work Out Tempo and Key", "Backup and Restore", "Diagnostics and Storage", "Crash Log",
                     "Copy Report", "Sources", "Lyrics"]
         }
@@ -329,6 +329,16 @@ private struct LibrarySettingsPage: View {
     var body: some View {
         let missing = library.tracks.filter { $0.album == "Unknown Album" && $0.detailsChecked != true }
         Form {
+            Section {
+                NavigationLink {
+                    WifiTransferView(inSheet: false)
+                } label: {
+                    Label("Wi-Fi Transfer", systemImage: "wifi")
+                }
+            } footer: {
+                Text("Send songs from a computer on the same Wi-Fi through its web browser, or download them back.")
+            }
+
             Section {
                 NavigationLink {
                     CleanUpView()

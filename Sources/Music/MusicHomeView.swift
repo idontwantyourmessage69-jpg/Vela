@@ -358,6 +358,7 @@ struct SongsView: View {
     @State private var search = ""
     @State private var sort: SongSort = .title
     @State private var importing = false
+    @State private var showTransfer = false
     @State private var expandedAlbums = Set<String>()
     @State private var tempoRange: TempoRange = .any
     @State private var tagFilter: String?
@@ -435,11 +436,19 @@ struct SongsView: View {
                 } label: {
                     Image(systemName: tempoRange == .any ? "arrow.up.arrow.down" : "line.3.horizontal.decrease.circle.fill")
                 }
-                Button { importing = true } label: {
+                Menu {
+                    Button { importing = true } label: {
+                        Label("Import from Files", systemImage: "folder")
+                    }
+                    Button { showTransfer = true } label: {
+                        Label("Wi-Fi Transfer from a Computer", systemImage: "wifi")
+                    }
+                } label: {
                     Image(systemName: "plus")
                 }
             }
         }
+        .sheet(isPresented: $showTransfer) { WifiTransferView() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             Task { await library.importFiles(urls) }

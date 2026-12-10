@@ -57,6 +57,8 @@ final class PlayerController: ObservableObject {
     @Published private(set) var keepPitch: Bool = UserDefaults.standard.bool(forKey: "speedKeepsPitch")
     /// Reverb, 0 (off) to 1 (a big hall). Kept between launches.
     @Published private(set) var reverb: Double = min(1, max(0, UserDefaults.standard.double(forKey: "playbackReverb")))
+    /// Bass boost level: 0 off, 1 light, 2 medium, 3 heavy. Kept between launches.
+    @Published private(set) var bassBoost: Int = min(3, max(0, UserDefaults.standard.integer(forKey: "bassBoost")))
 
     private let library: MusicLibrary
     /// The player for the current song. Swapped for a fresh one at each crossfade.
@@ -293,6 +295,14 @@ final class PlayerController: ObservableObject {
         reverb = clamped
         UserDefaults.standard.set(clamped, forKey: "playbackReverb")
         spectrum.setReverb(Float(clamped))
+    }
+
+    func setBassBoost(_ level: Int) {
+        let clamped = min(3, max(0, level))
+        guard clamped != bassBoost else { return }
+        bassBoost = clamped
+        UserDefaults.standard.set(clamped, forKey: "bassBoost")
+        spectrum.setBassBoost(clamped)
     }
 
     /// Slowed / nightcore: the pitch follows the speed, like a record. Otherwise it stays put.

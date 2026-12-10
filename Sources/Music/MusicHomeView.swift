@@ -159,6 +159,7 @@ struct ListenSettingsSheet: View {
     @AppStorage("albumColumns") private var albumColumns = 2
     @AppStorage("orbFollowsSong") private var orbFollowsSong = true
     @AppStorage("cupReminder") private var cupReminder = true
+    @AppStorage(WispBubble.enabledKey) private var wispBubble = true
     private static let lookFooter = """
     Pulse on the Beat locks the visualizer to the song's beat once its tempo is known. \
     The pet orb lives on your listening: it grows with your streak and sleeps when you're away. \
@@ -183,6 +184,7 @@ struct ListenSettingsSheet: View {
                     if orbEnabled {
                         Toggle("Pet Orb in Now Playing", isOn: $orbNowPlaying)
                         Toggle("Pet Orb Glows in the Song's Colour", isOn: $orbFollowsSong)
+                        Toggle("Floating Pet Orb in Browse & Watch", isOn: $wispBubble)
                         NavigationLink("Pet Orb Tag Moods") { OrbTagMoodsView() }
                     }
                     Toggle("Live Activity on Lock Screen", isOn: $liveActivity)

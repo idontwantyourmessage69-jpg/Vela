@@ -165,14 +165,15 @@ struct SpeedSheet: View {
             VStack(spacing: 2) {
                 Text(String(format: "%.2f\u{00D7}", player.speed))
                     .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
-                Text(Self.modeName(speed: player.speed, keepPitch: player.keepPitch) + (player.reverb > 0.005 ? " + Reverb" : ""))
+                Text(Self.modeName(speed: player.speed, keepPitch: player.keepPitch) + (player.reverb > 0.005 ? " + Reverb" : "") + (player.bassBoost > 0 ? " + Bass" : ""))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(accent)
-                let original = abs(player.speed - 1) < 0.001 && player.reverb < 0.005 && !player.keepPitch
+                let original = abs(player.speed - 1) < 0.001 && player.reverb < 0.005 && !player.keepPitch && player.bassBoost == 0
                 Button {
                     Haptics.tap()
                     player.setSpeed(1)
                     player.setReverb(0)
+                    player.setBassBoost(0)
                     player.setKeepPitch(false)
                 } label: {
                     Label("Reset to Original", systemImage: "arrow.counterclockwise")
@@ -233,6 +234,20 @@ struct SpeedSheet: View {
                 }
             }
 
+            VStack(spacing: 6) {
+                HStack {
+                    Text("Bass Boost").font(.subheadline.weight(.semibold))
+                    Spacer()
+                }
+                Picker("Bass Boost", selection: Binding(get: { player.bassBoost }, set: { Haptics.tap(); player.setBassBoost($0) })) {
+                    Text("Off").tag(0)
+                    Text("Light").tag(1)
+                    Text("Medium").tag(2)
+                    Text("Heavy").tag(3)
+                }
+                .pickerStyle(.segmented)
+            }
+
             let slowedReverb = abs(player.speed - 0.85) < 0.001 && !player.keepPitch && player.reverb >= 0.45
             Button {
                 Haptics.tap()
@@ -256,14 +271,14 @@ struct SpeedSheet: View {
 
             Toggle("Keep Original Pitch", isOn: Binding(get: { player.keepPitch }, set: { player.setKeepPitch($0) }))
 
-            Text("With the pitch following the speed, slower sounds deeper and faster sounds higher, like a record. Keep Original Pitch only changes the tempo. Reverb goes from a small room to a cathedral; it works on songs in your library, not streams. Everything stays until you change it; Wisp moves to match.")
+            Text("With the pitch following the speed, slower sounds deeper and faster sounds higher, like a record. Keep Original Pitch only changes the tempo. Reverb goes from a small room to a cathedral, and Bass Boost lifts the lows; both work on songs in your library, not streams. Everything stays until you change it; Wisp moves to match.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
         }
         .padding(20)
-        .presentationDetents([.height(600), .large])
+        .presentationDetents([.height(680), .large])
         .presentationDragIndicator(.visible)
     }
 }

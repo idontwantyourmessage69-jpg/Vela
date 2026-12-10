@@ -109,6 +109,22 @@ final class AudioSpectrum {
         lock.unlock()
     }
 
+    /// Bass boost: 0 off, 1 light (+4 dB), 2 medium (+7 dB), 3 heavy (+10 dB). Key "bassBoost".
+    private var bassLevel: Int = min(3, max(0, UserDefaults.standard.integer(forKey: "bassBoost")))
+    static let bassDecibels: [Float] = [0, 4, 7, 10]
+
+    func setBassBoost(_ level: Int) {
+        lock.lock()
+        bassLevel = min(3, max(0, level))
+        lock.unlock()
+    }
+
+    fileprivate func bassSnapshot() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return bassLevel
+    }
+
     fileprivate func reverbSnapshot() -> Float {
         lock.lock()
         defer { lock.unlock() }
@@ -195,6 +211,10 @@ final class AudioTapHandle {
     private var reverbs: [Freeverb] = []
     /// Eases toward the setting so moving the slider (or turning it off) never clicks.
     private var reverbLevel: Float = 0
+    /// Bass boost: one low-shelf filter per channel, rebuilt when the level changes.
+    private var bassSetup: vDSP_biquad_Setup?
+    private var bassBuilt = 0
+    private var bassDelays: [[Float]] = []
 
     fileprivate init(owner: AudioSpectrum, gain: Float) {
         self.owner = owner
@@ -203,6 +223,7 @@ final class AudioTapHandle {
 
     deinit {
         if let eqSetup { vDSP_biquad_DestroySetup(eqSetup) }
+        if let bassSetup { vDSP_biquad_DestroySetup(bassSetup) }
     }
 
     fileprivate func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
@@ -218,6 +239,13 @@ final class AudioTapHandle {
         if reverbTarget == 0 && reverbLevel < 0.002 { reverbLevel = 0 }
         let reverbOn = reverbLevel > 0
         var reverbChannel = 0
+        let bass = owner.bassSnapshot()
+        if bass != bassBuilt {
+            rebuildBass(level: bass)
+            bassBuilt = bass
+        }
+        let bassOn = bass > 0 && bassSetup != nil
+        var bassChannel = 0
 
         for (index, buffer) in buffers.enumerated() {
             guard let data = buffer.mData else { continue }
@@ -231,6 +259,20 @@ final class AudioTapHandle {
                 while delays.count <= index { delays.append([Float](repeating: 0, count: 2 * 5 + 2)) }
                 delays[index].withUnsafeMutableBufferPointer { delay in
                     vDSP_biquad(eqSetup, delay.baseAddress!, samples, 1, samples, 1, vDSP_Length(count))
+                }
+            }
+            // Bass boost, with a little headroom so the boosted lows don't clip as much.
+            if bassOn, let bassSetup {
+                let perChannel = count / channels
+                var headroom = powf(10, -AudioSpectrum.bassDecibels[bass] * 0.5 / 20)
+                for c in 0..<channels {
+                    while bassDelays.count <= bassChannel { bassDelays.append([Float](repeating: 0, count: 4)) }
+                    bassDelays[bassChannel].withUnsafeMutableBufferPointer { delay in
+                        vDSP_biquad(bassSetup, delay.baseAddress!, samples + c, vDSP_Stride(channels),
+                                    samples + c, vDSP_Stride(channels), vDSP_Length(perChannel))
+                    }
+                    vDSP_vsmul(samples + c, vDSP_Stride(channels), &headroom, samples + c, vDSP_Stride(channels), vDSP_Length(perChannel))
+                    bassChannel += 1
                 }
             }
             // Volume levelling.
@@ -250,7 +292,7 @@ final class AudioTapHandle {
                 }
             }
             // Keep boosted audio from distorting.
-            if eq.enabled || level > 1 || reverbOn {
+            if eq.enabled || level > 1 || reverbOn || bassOn {
                 var low: Float = -1
                 var high: Float = 1
                 vDSP_vclip(samples, 1, &low, &high, samples, 1, vDSP_Length(count))
@@ -264,6 +306,27 @@ final class AudioTapHandle {
             owner.sampleRate = Float(sampleRate)
             owner.analyze(data.assumingMemoryBound(to: Float.self), frames: min(frames, available), stride: channels)
         }
+    }
+
+    /// A low shelf at 100 Hz (Audio EQ Cookbook, slope 1).
+    private func rebuildBass(level: Int) {
+        if let bassSetup { vDSP_biquad_DestroySetup(bassSetup) }
+        bassSetup = nil
+        for i in bassDelays.indices { bassDelays[i] = [Float](repeating: 0, count: 4) }
+        guard level > 0 else { return }
+        let a = pow(10, Double(AudioSpectrum.bassDecibels[min(3, level)]) / 40)
+        let w0 = 2 * Double.pi * 100 / sampleRate
+        let cosW = cos(w0)
+        let alpha = sin(w0) / 2 * sqrt(2)
+        let rootA = sqrt(a)
+        let b0 = a * ((a + 1) - (a - 1) * cosW + 2 * rootA * alpha)
+        let b1 = 2 * a * ((a - 1) - (a + 1) * cosW)
+        let b2 = a * ((a + 1) - (a - 1) * cosW - 2 * rootA * alpha)
+        let a0 = (a + 1) + (a - 1) * cosW + 2 * rootA * alpha
+        let a1 = -2 * ((a - 1) + (a + 1) * cosW)
+        let a2 = (a + 1) + (a - 1) * cosW - 2 * rootA * alpha
+        let coefficients = [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+        bassSetup = coefficients.withUnsafeBufferPointer { vDSP_biquad_CreateSetup($0.baseAddress!, 1) }
     }
 
     /// Five filters in a row (low shelf, three peaks, high shelf), from the Audio EQ Cookbook.

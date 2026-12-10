@@ -22,6 +22,15 @@ struct NowPlayingView: View {
     @AppStorage("orbNowPlaying") private var orbNowPlaying = true
     private var showNowPlayingOrb: Bool { orbEnabled && orbNowPlaying }
 
+    /// The header badge: the speed with R / B for reverb and bass, or just "Reverb" / "Bass" at normal speed.
+    static func soundBadge(speed: Double, reverb: Double, bass: Int) -> String {
+        var parts: [String] = []
+        if abs(speed - 1) >= 0.001 { parts.append(String(format: "%.2f\u{00D7}", speed)) }
+        let extras = [reverb > 0.005 ? "Reverb" : nil, bass > 0 ? "Bass" : nil].compactMap { $0 }
+        if parts.isEmpty { return extras.joined(separator: " + ") }
+        return (parts + extras.map { String($0.prefix(1)) }).joined(separator: " \u{2022} ")
+    }
+
     var body: some View {
         Group {
             if let track = player.current {
@@ -245,12 +254,12 @@ struct NowPlayingView: View {
                 Haptics.tap()
                 showSpeed = true
             } label: {
-                if abs(player.speed - 1) < 0.001 && player.reverb < 0.005 {
+                if abs(player.speed - 1) < 0.001 && player.reverb < 0.005 && player.bassBoost == 0 {
                     Image(systemName: "speedometer")
                         .font(.title3)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(abs(player.speed - 1) < 0.001 ? "Reverb" : String(format: "%.2f\u{00D7}", player.speed) + (player.reverb > 0.005 ? " \u{2022} R" : ""))
+                    Text(Self.soundBadge(speed: player.speed, reverb: player.reverb, bass: player.bassBoost))
                         .font(.caption.weight(.bold).monospacedDigit())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)

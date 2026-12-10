@@ -94,6 +94,13 @@ struct RootView: View {
                 .transition(.move(edge: .trailing))
             }
         }
+        // Wisp floats over Browse and Watch with play / pause / skip for the song playing.
+        .overlay {
+            if mode == .video || mode == .browse {
+                WispBubble(onOpenListen: { switchTo(.music) })
+                    .transition(.opacity)
+            }
+        }
         // Locked sections stay covered until Face ID says yes (and in the app switcher).
         .overlay {
             if let mode, LauncherPrefs.isLocked(mode), needsUnlock || scenePhase != .active {

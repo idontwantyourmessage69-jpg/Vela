@@ -68,7 +68,7 @@ struct WatchSearchSheet: View {
         .preferredColorScheme(.dark)
         .tint(.watchAccent)
         .presentationDetents([.medium, .large])
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        .modifier(VideoStaysTappable())
         .onAppear { focused = true }
     }
 
@@ -78,6 +78,17 @@ struct WatchSearchSheet: View {
         lastSearch = text
         focused = false
         submitted = text
+    }
+}
+
+/// Lets you still tap the video above the half-height sheet (iOS 16.4 and later).
+private struct VideoStaysTappable: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) {
+            content.presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        } else {
+            content
+        }
     }
 }
 

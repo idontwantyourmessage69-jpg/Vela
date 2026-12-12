@@ -37,6 +37,9 @@ final class WatchModel: NSObject, ObservableObject {
     @Published private(set) var currentVideoID: String?
     /// The playlist / album open on screen, if any (offers "Save Whole Playlist").
     @Published private(set) var currentPlaylistID: String?
+    /// YouTube's own search button was tapped on a video page: show Vela's search instead,
+    /// so the video keeps playing.
+    @Published var showSearch = false
 
 
     /// Called when a video starts playing (used to pause music).
@@ -366,6 +369,10 @@ final class WatchModel: NSObject, ObservableObject {
         case "dragDown":
             guard fromScreen else { return }
             minimizeToPiP()
+
+        case "openSearch":
+            guard fromScreen else { return }
+            showSearch = true
 
         default:
             break

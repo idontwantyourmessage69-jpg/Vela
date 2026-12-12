@@ -141,6 +141,26 @@ enum AdBlocker {
         try { window.webkit.messageHandlers.vela.postMessage(msg); } catch (e) {}
       };
 
+      // ---- Search on a video page opens Vela's search sheet, so the video isn't thrown away ----
+      if (window.top === window) {
+        const isSearchButton = (el) => {
+          const b = el && el.closest ? el.closest('button, [role="button"], a') : null;
+          if (!b) return false;
+          const label = (b.getAttribute('aria-label') || b.getAttribute('title') || '').toLowerCase();
+          return label.includes('search') && !!b.closest('header, ytm-mobile-topbar-renderer, .mobile-topbar-header');
+        };
+        // Stopping the touch also stops the click iOS would make from it, so open on whichever comes first.
+        let lastOpen = 0;
+        const intercept = (e) => {
+          if (location.pathname !== '/watch' || !isSearchButton(e.target)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (Date.now() - lastOpen > 800) { lastOpen = Date.now(); post({ type: 'openSearch' }); }
+        };
+        ['touchend', 'click'].forEach((t) => document.addEventListener(t, intercept, { capture: true, passive: false }));
+      }
+
       // Video details seen in player data, by video id (title / channel / length for Send to Listen).
       const videoDetails = {};
 

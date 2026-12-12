@@ -46,6 +46,9 @@ struct VideoHomeView: View {
         }
         .background(Color.black.ignoresSafeArea())
         .animation(.easeOut(duration: 0.2), value: model.isLoading)
+        .sheet(isPresented: $model.showSearch) {
+            WatchSearchSheet { url in model.open(url) }
+        }
         .onAppear {
             // A video starting pauses whatever music is playing.
             let music: PlayerController = player
@@ -90,6 +93,7 @@ struct VideoHomeView: View {
             barButton("chevron.backward", label: "Back") { model.goBack() }
                 .disabled(!model.canGoBack)
             barButton("house", label: "Home") { model.goHome() }
+            barButton("magnifyingglass", label: "Search") { model.showSearch = true }
             barButton("arrow.down.circle", label: "Save to Phone",
                       tint: model.currentVideoID == nil && model.currentPlaylistID == nil ? .secondary : .listenAccent) {
                 if let listID = model.currentPlaylistID {

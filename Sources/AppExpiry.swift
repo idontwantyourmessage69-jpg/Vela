@@ -29,6 +29,8 @@ enum AppExpiry {
     /// Schedules "Vela needs a refresh" for one day before it stops opening.
     /// Called at launch and whenever Vela leaves the screen.
     static func scheduleReminder() {
+        // Notes this launch's date, so a refresh shows "Vela was refreshed" on the launcher.
+        _ = AppRefresh.refreshedThisLaunch
         guard let date else { return }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [notificationID])
@@ -40,7 +42,7 @@ enum AppExpiry {
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = "Vela needs a refresh"
-            content.body = "Open SideStore and refresh Vela today. It stops opening \(date.formatted(date: .omitted, time: .shortened)) tomorrow."
+            content.body = "Refresh Vela today (tap the countdown on the launcher, or use SideStore). It stops opening \(date.formatted(date: .omitted, time: .shortened)) tomorrow."
             content.sound = .default
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
             let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
@@ -62,20 +64,23 @@ enum AppExpiry {
 
 /// Launcher: shown only in the last three days before Vela needs a refresh. Tap to open SideStore.
 struct ExpiryBanner: View {
+    @AppStorage(AppRefresh.readyKey) private var shortcutReady = false
+    @State private var showSetup = false
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
             if let text = AppExpiry.countdown(now: timeline.date), let date = AppExpiry.date {
                 let urgent = date.timeIntervalSince(timeline.date) < 86400
                 Button {
                     Haptics.tap()
-                    if let url = URL(string: "sidestore://") { UIApplication.shared.open(url) }
+                    if shortcutReady { AppRefresh.run() } else { showSetup = true }
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "arrow.clockwise.circle.fill")
                             .font(.title2)
                             .foregroundStyle(urgent ? Color.orange : Color.yellow)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Refresh Vela in SideStore")
+                            Text(shortcutReady ? "Tap to refresh Vela" : "Refresh Vela")
                                 .font(.subheadline.weight(.semibold))
                             Text("\(text) \u{00B7} stops opening \(date.formatted(.dateTime.weekday(.wide).hour().minute()))")
                                 .font(.caption)
@@ -93,8 +98,15 @@ struct ExpiryBanner: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Opens SideStore")
+                .accessibilityHint(shortcutReady ? "Runs your refresh shortcut" : "Shows how to refresh from Vela")
+                .contextMenu {
+                    Button { AppRefresh.openSideStore() } label: { Label("Open SideStore", systemImage: "arrow.up.forward.app") }
+                    Button { showSetup = true } label: { Label("Refresh Settings", systemImage: "gearshape") }
+                }
             }
+        }
+        .sheet(isPresented: $showSetup) {
+            NavigationStack { RefreshSetupView(inSheet: true) }
         }
     }
 }

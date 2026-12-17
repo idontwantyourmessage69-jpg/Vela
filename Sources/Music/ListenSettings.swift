@@ -53,7 +53,7 @@ private enum SettingsGroup: String, CaseIterable, Identifiable {
                     "Floating Pet Orb in Browse & Watch", "Pet Orb Tag Moods", "Wisp", "Habits", "Daily Habits", "Breathe", "Breathing", "Calm"]
         case .notifications:
             return ["Live Activity on Lock Screen", "Wisp Cup Reminder on Fridays", "Monthly Recap Reminder",
-                    "Refresh Reminder", "SideStore"]
+                    "Refresh Reminder", "SideStore", "Refresh Vela", "Refresh Now", "7 Days", "Expiry", "Shortcut"]
         case .library:
             return ["Wi-Fi Transfer", "Computer", "Vela Files", "File Manager", "Zip", "Unzip", "Folders", "Storage", "Space", "Cache", "Clear", "Clean Up Library", "Duplicates", "Fill In Details Automatically", "Fill In Missing Details Now",
                     "Work Out Tempo and Key", "Backup and Restore", "Diagnostics and Storage", "Crash Log",
@@ -317,6 +317,13 @@ private struct NotificationSettingsPage: View {
                 }))
             } footer: {
                 Text("The SideStore refresh reminder is always on: a notification one day before Vela needs refreshing, and a countdown on the launcher in the last three days.")
+            }
+            Section {
+                NavigationLink {
+                    RefreshSetupView()
+                } label: {
+                    Label("Refresh Vela From Inside Vela", systemImage: "arrow.clockwise.circle")
+                }
             }
         }
         .navigationTitle("Notifications")

@@ -65,6 +65,7 @@ struct LauncherView: View {
                     LauncherHabitsRow()
                 }
 
+                RefreshedBanner()
                 ExpiryBanner()
 
                 ForEach(modes) { mode in
